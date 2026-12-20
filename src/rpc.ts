@@ -40,14 +40,6 @@ export const Mathesis = Rpc.define({
       input: obj({ formID: str, answer: { type: "object" }, cancelled: bool, message: str }, ["formID"]),
       output: obj({ accepted: bool }, ["accepted"]),
     },
-    /**
-     * Dictated thinking for an open question's form; it is added to the typed thinking when the form is answered.
-     * `undo` drops the last dictation instead. `count` is how many dictations the question holds afterwards.
-     */
-    dictation: {
-      input: obj({ formID: str, text: str, undo: bool }, ["formID"]),
-      output: obj({ accepted: bool, count: { type: "number" } }, ["accepted", "count"]),
-    },
     /** Open questions, so a restarted TUI can show them again. */
     pending: {
       input: obj({ sessionID: str }),
@@ -109,7 +101,8 @@ export const Mathesis = Rpc.define({
     },
     /** The side panel for a session: a title and rows (depth for indentation, text). */
     panel: {
-      input: obj({ sessionID: str }, ["sessionID"]),
+      /** `perRow`: also lay the plan out as a map, at most that many steps side by side (for a client that draws). */
+      input: obj({ sessionID: str, perRow: { type: "number" } }, ["sessionID"]),
       output: obj(
         {
           title: str,
@@ -120,39 +113,39 @@ export const Mathesis = Rpc.define({
                 text: str,
                 tone: str,
                 plan: bool,
-                step: obj({ n: { type: "number" }, mark: str, needs: str }, ["n", "mark", "needs"]),
+                step: obj({ n: { type: "number" }, mark: str, needs: str, layer: str }, ["n", "mark", "needs"]),
               },
               ["depth", "text"],
             ) },
+          /** Node positions and line paths in map units (see src/plan-layout.ts), when `perRow` was asked for. */
+          map: { type: "object" },
         },
         ["title", "rows"],
       ),
     },
-    /**
-     * Turns recorded speech (a base64 WAV) into text with the `voice.stt` plugin option; for clients without a shell.
-     * A failure comes back as `error`: the host reduces a thrown error to "RPC call failed".
-     */
-    transcribe: {
-      input: obj({ audio: str }, ["audio"]),
-      output: obj({ text: str, error: str }, ["text"]),
+    /** The numbers behind the Desktop overview (src/overview.ts): forecast, activity, retention, calibration, topics. */
+    overview: {
+      input: obj({}),
+      output: { type: "object" },
     },
     /** The number of due cards (cheap; for the footer), the next due date when none is due, and whether setup is needed. */
     due: {
       input: obj({}),
       output: obj({ due: { type: "number" }, next: str, setupNeeded: bool }, ["due"]),
     },
-    /** Writes the agent file and the vault folders; stores the model choice. */
+    /**
+     * Forgets a topic: its note, its own cards, its session notes and their review history move to the vault's
+     * `.trash/` folder (see Vault.forgetTopic), from where they can be moved back.
+     */
+    forget: {
+      input: obj({ topic: str }, ["topic"]),
+      output: obj({ trash: str, cards: { type: "number" }, sessions: { type: "number" }, reviews: { type: "number" } }, ["trash", "cards", "sessions", "reviews"]),
+      errors: { invalid: obj({ reason: str }, ["reason"]) },
+    },
+    /** Writes the agent file and the vault folders. */
     setup: {
-      input: obj({
-        models: obj({ teach: modelRef, recall: modelRef, background: modelRef }),
-        sameModel: bool,
-      }),
-      output: obj({ agentFile: str, vault: str, created: bool, models: { type: "object" } }, [
-        "agentFile",
-        "vault",
-        "created",
-        "models",
-      ]),
+      input: obj({}),
+      output: obj({ agentFile: str, vault: str, created: bool }, ["agentFile", "vault", "created"]),
     },
   },
   events: {
@@ -183,8 +176,4 @@ export type StartInput = {
   model?: ModelRefInput
   directory?: string
   math?: boolean
-}
-export type SetupInput = {
-  models?: { teach?: ModelRefInput; recall?: ModelRefInput; background?: ModelRefInput }
-  sameModel?: boolean
 }

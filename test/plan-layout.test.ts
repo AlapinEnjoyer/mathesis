@@ -54,3 +54,12 @@ describe("layoutPlan", () => {
     expect(layoutPlan([])).toEqual({ width: NODE_WIDTH, height: 0, nodes: [], edges: [] })
   })
 })
+
+test("perRow limits how many steps sit side by side", () => {
+  const steps = [1, 2, 3, 4].map((n) => ({ n, needs: [] }))
+  const rows = (perRow?: number) => new Set(layoutPlan(steps, perRow ? { perRow } : {}).nodes.map((node) => node.y)).size
+  expect(rows()).toBe(2)
+  expect(rows(2)).toBe(2)
+  expect(rows(1)).toBe(4)
+  expect(layoutPlan(steps, { perRow: 1 }).width).toBe(NODE_WIDTH)
+})

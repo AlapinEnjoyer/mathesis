@@ -1,4 +1,5 @@
 import { needsText, planLayers, planLegend, progressBar, renderPlanDiagram, type NodeMark } from "./plan.ts"
+import { layoutPlan, NODE_HEIGHT, NODE_WIDTH, type MapLayout } from "./plan-layout.ts"
 import { cardCount, dueLabel, topicPlan, type Runtime } from "./runtime.ts"
 import { dueFirst, endOfDay, isDue } from "./srs/fsrs.ts"
 import { getSession } from "./state.ts"
@@ -13,18 +14,29 @@ export interface PanelRow {
   text: string
   tone?: "heading" | "muted" | "current"
   /** A plan step: its number, state and prerequisites ("needs 2, 3"); `text` is the title. */
-  step?: { n: number; mark: NodeMark; needs: string }
+  step?: { n: number; mark: NodeMark; needs: string; layer: string }
   /** Text that only stands in for a drawn plan; a client that draws the steps itself skips these rows. */
   plan?: boolean
 }
 
 /** The Mathesis side panel for one session: phase, the plan as an indented dependency list, and the cards due today. */
-export async function panel(rt: Runtime, sessionID: string): Promise<{ title: string; rows: PanelRow[]; progress?: { learned: number; total: number } }> {
+export type PanelMap = MapLayout & { nodeWidth: number; nodeHeight: number }
+
+/**
+ * The Mathesis side panel for one session: phase, the plan as an indented dependency list, and the cards due today.
+ * With `perRow`, it also lays the plan out as a map (at most that many steps side by side) for a client that draws.
+ */
+export async function panel(
+  rt: Runtime,
+  sessionID: string,
+  options: { perRow?: number } = {},
+): Promise<{ title: string; rows: PanelRow[]; progress?: { learned: number; total: number }; map?: PanelMap }> {
   const now = rt.now()
   const state = await getSession(rt.store, sessionID)
   const [{ ideas }, { entries }] = await Promise.all([rt.vault.listIdeas(), readLog(rt.vault.logPath)])
   const byId = new Map(ideas.map((idea) => [idea.id, idea]))
   const rows: PanelRow[] = []
+  let map: PanelMap | undefined
   const topic = state?.topic ? await rt.vault.readTopic(state.topic).catch(() => undefined) : undefined
   const title = topic ? `Mathesis: ${shortGoal(topic.goal)}` : state ? `Mathesis: ${state.phase}` : "Mathesis"
   if (state) {
@@ -47,7 +59,11 @@ export async function panel(rt: Runtime, sessionID: string): Promise<{ title: st
     const layers = planLayers(plan, mark)
     for (const row of layers) {
       if (row.first) rows.push({ depth: 0, text: row.layer, tone: "muted", plan: true })
-      rows.push({ depth: 0, text: row.title, step: { n: row.n, mark: row.mark, needs: needsText(row.needs) }, ...(row.mark === "current" ? { tone: "current" as const } : {}) })
+      rows.push({ depth: 0, text: row.title, step: { n: row.n, mark: row.mark, needs: needsText(row.needs), layer: row.layer }, ...(row.mark === "current" ? { tone: "current" as const } : {}) })
+    }
+    if (options.perRow) {
+      const layout = layoutPlan(layers.map((row) => ({ n: row.n, needs: row.needs })), { perRow: options.perRow })
+      map = { ...layout, nodeWidth: NODE_WIDTH, nodeHeight: NODE_HEIGHT }
     }
     const legend = planLegend(layers.map((row) => row.mark))
     if (legend) rows.push({ depth: 0, text: legend, tone: "muted", plan: true })
@@ -61,7 +77,12 @@ export async function panel(rt: Runtime, sessionID: string): Promise<{ title: st
   rows.push({ depth: 0, text: "" }, { depth: 0, text: due.length ? `Due today: ${cardCount(due.length)}` : "No cards due today.", tone: "heading" })
   for (const idea of due.slice(0, DUE_SHOWN)) rows.push({ depth: 1, text: `↻ ${idea.id} (${dueLabel(idea, now)})` })
   if (due.length > DUE_SHOWN) rows.push({ depth: 1, text: `… and ${due.length - DUE_SHOWN} more`, tone: "muted" })
-  return { title, rows, ...(plan ? { progress: { learned: plan.nodes.filter((node) => byId.get(node.id)?.srs).length, total: plan.nodes.length } } : {}) }
+  return {
+    title,
+    rows,
+    ...(plan ? { progress: { learned: plan.nodes.filter((node) => byId.get(node.id)?.srs).length, total: plan.nodes.length } } : {}),
+    ...(map ? { map } : {}),
+  }
 }
 
 /** What this session did, from its log entries: cards from passed checks, reviews, practice problems, misconceptions. */

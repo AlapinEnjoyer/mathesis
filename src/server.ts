@@ -1,17 +1,15 @@
-import { rm, writeFile } from "node:fs/promises"
-import { tmpdir } from "node:os"
-import { join } from "node:path"
 import { Plugin } from "@opencode/plugin"
 import { QuestionBroker } from "./broker.ts"
 import { promptCache } from "./compose.ts"
 import { resolveConfig } from "./config.ts"
-import { Mathesis, type SetupInput, type StartInput } from "./rpc.ts"
+import { Mathesis, type StartInput } from "./rpc.ts"
 import type { Runtime } from "./runtime.ts"
+import { overview } from "./overview.ts"
 import { panel } from "./panel.ts"
 import { AGENT_NAME, agentExists, setup, startSession } from "./sessions.ts"
 import { status } from "./status.ts"
 import { getSession } from "./state.ts"
-import { today, Vault } from "./store/vault.ts"
+import { isSlug, today, Vault } from "./store/vault.ts"
 import { isDueToday, nextDue } from "./srs/fsrs.ts"
 import { NAMESPACE, registerTools } from "./tools/define.ts"
 import { practiceTools } from "./tools/practice.ts"
@@ -20,7 +18,6 @@ import { reviewTools } from "./tools/review.ts"
 import { teachTools } from "./tools/teach.ts"
 import { topicTools } from "./tools/topics.ts"
 import { topicIdeas } from "./runtime.ts"
-import { parseVoice, transcribe } from "./voice.ts"
 
 type Emit = <N extends "questionAsked" | "questionClosed" | "planUpdated" | "cardsChanged" | "sessionChanged">(name: N, data: Record<string, unknown>) => void
 
@@ -75,10 +72,6 @@ export default Plugin.define({
         const accepted = cancelled ? broker.formCancelled(formID, message) : answer ? broker.formReplied(formID, answer) : false
         return { accepted }
       },
-      dictation: async (input) => {
-        const { formID, text, undo } = input as { formID: string; text?: string; undo?: boolean }
-        return broker.dictation(formID, { ...(text !== undefined ? { text } : {}), ...(undo ? { undo } : {}) })
-      },
       pending: async (input) => {
         const { sessionID } = (input ?? {}) as { sessionID?: string }
         return { questions: broker.pending(sessionID) } as never
@@ -107,21 +100,19 @@ export default Plugin.define({
         const next = due ? undefined : nextDue(ideas, rt.now())
         return { due, setupNeeded, ...(next ? { next: today(next) } : {}) }
       },
-      panel: async (input) => panel(rt, (input as { sessionID: string }).sessionID),
-      transcribe: async (input) => {
-        const { stt } = parseVoice(ctx.options.voice)
-        if (!stt) return { text: "", error: "Dictation needs `voice.stt` in the plugin options in opencode.jsonc." }
-        const file = join(tmpdir(), `mathesis-${crypto.randomUUID()}.wav`)
-        try {
-          await writeFile(file, Buffer.from((input as { audio: string }).audio, "base64"))
-          return { text: await transcribe(stt, file) }
-        } catch (error) {
-          return { text: "", error: `Dictation failed: ${error instanceof Error ? error.message : String(error)}` }
-        } finally {
-          await rm(file, { force: true })
-        }
+      panel: async (input) => {
+        const { sessionID, perRow } = input as { sessionID: string; perRow?: number }
+        return panel(rt, sessionID, perRow ? { perRow } : {}) as never
       },
-      setup: async (input) => setup(rt, (input ?? {}) as SetupInput),
+      overview: async () => overview(rt) as never,
+      setup: async () => setup(rt),
+      forget: async (input, context) => {
+        const { topic } = input as { topic: string }
+        const result = isSlug(topic) ? await vault.forgetTopic(topic, rt.now()) : undefined
+        if (!result) return context.error("invalid", `There is no topic "${topic}".`, { reason: `There is no topic "${topic}".` })
+        emit("cardsChanged", { added: [], updated: [] })
+        return result
+      },
     })
     emit = (name, data) => void registration.events.emit(name as never, data as never).catch(() => {})
 

@@ -2,8 +2,7 @@ import type { Plugin } from "@opencode/plugin"
 import { mkdir, readFile, writeFile } from "node:fs/promises"
 import { homedir } from "node:os"
 import { dirname, join } from "node:path"
-import type { ModelRef, ModelRole } from "./config.ts"
-import type { ModelRefInput, SetupInput, StartInput } from "./rpc.ts"
+import type { ModelRefInput, StartInput } from "./rpc.ts"
 import { topicPlan, type Runtime } from "./runtime.ts"
 import { setPhase } from "./state.ts"
 import { isSlug, shortGoal, slugify, topicSlug } from "./store/vault.ts"
@@ -12,7 +11,6 @@ type Ctx = Plugin.Context
 
 export const AGENT_NAME = "mathesis"
 const AGENT_MARKER = "<!-- mathesis-agent v1 -->"
-const MODELS_KEY = "config/models"
 
 export function configDir() {
   return process.env.OPENCODE_CONFIG_DIR ?? join(process.env.XDG_CONFIG_HOME ?? join(homedir(), ".config"), "opencode")
@@ -56,13 +54,6 @@ with file tools; the Mathesis tools keep them consistent.
 `
 }
 
-interface StoredModels {
-  sameModel?: boolean
-  teach?: ModelRef
-  recall?: ModelRef
-  background?: ModelRef
-}
-
 async function listModels(ctx: Ctx): Promise<{ providerID: string; id: string }[]> {
   const result = (await ctx.model.list()) as unknown
   const data = Array.isArray(result) ? result : ((result as { data?: unknown }).data ?? [])
@@ -72,22 +63,15 @@ async function listModels(ctx: Ctx): Promise<{ providerID: string; id: string }[
 }
 
 /**
- * The model for a new session: plugin options > what /mathesis-setup stored > the model the TUI has selected.
- * Models are only ever chosen here, when a session is created (prompt cache, handoff §2c). Unknown models are
- * skipped, because opencode would store them without checking.
+ * The model for a new session: the one the client has selected (the TUI's model, or the model of the Desktop session
+ * the command ran in). It is chosen only here, when a session is created (prompt cache, handoff §2c). An unknown model
+ * is skipped, because opencode would store it without checking; the session then uses the default model.
  */
-export async function chooseModel(ctx: Ctx, rt: Runtime, role: ModelRole, current?: ModelRefInput) {
-  const stored = ((await rt.store.get(MODELS_KEY)) ?? {}) as StoredModels
-  const candidates = [rt.config.models[role], stored.sameModel ? undefined : stored[role], current].filter(Boolean) as ModelRefInput[]
-  if (candidates.length === 0) return { model: undefined, notice: undefined }
+export async function chooseModel(ctx: Ctx, current?: ModelRefInput) {
+  if (!current) return { model: undefined, notice: undefined }
   const available = await listModels(ctx).catch(() => undefined)
-  const exists = (m: ModelRefInput) => !available || available.some((a) => a.providerID === m.providerID && a.id === m.id)
-  const model = candidates.find(exists)
-  const skipped = candidates.filter((m) => m !== model && !exists(m)).map((m) => `${m.providerID}/${m.id}`)
-  return {
-    model,
-    notice: skipped.length ? `Model ${skipped.join(", ")} is not available; using ${model ? `${model.providerID}/${model.id}` : "the default model"}.` : undefined,
-  }
+  if (!available || available.some((m) => m.providerID === current.providerID && m.id === current.id)) return { model: current, notice: undefined }
+  return { model: undefined, notice: `Model ${current.providerID}/${current.id} is not available; using the default model.` }
 }
 
 export async function agentExists(ctx: Ctx): Promise<boolean> {
@@ -121,8 +105,7 @@ export async function startSession(ctx: Ctx, rt: Runtime, input: StartInput): Pr
     if (!(await rt.vault.readTopic(topicId))) throw new Error(`There is no topic "${topicId}".`)
   }
 
-  const role: ModelRole = input.kind === "recall" ? "recall" : "teach"
-  const { model, notice } = await chooseModel(ctx, rt, role, input.model)
+  const { model, notice } = await chooseModel(ctx, input.model)
   if (notice) notices.push(notice)
   const hasAgent = await agentExists(ctx)
   if (!hasAgent) notices.push("The mathesis agent is not set up yet; run /mathesis-setup. This session uses the default agent.")
@@ -161,8 +144,8 @@ export async function startSession(ctx: Ctx, rt: Runtime, input: StartInput): Pr
   return { sessionID: session.id, title, ...(notices.length ? { notice: notices.join(" ") } : {}) }
 }
 
-/** Writes the agent file (unless the learner wrote their own), creates the vault folders, stores the model choice. */
-export async function setup(rt: Runtime, input: SetupInput) {
+/** Writes the agent file (unless the learner wrote their own) and creates the vault folders. */
+export async function setup(rt: Runtime) {
   await rt.vault.ensure()
   const path = agentFilePath()
   let created = false
@@ -180,9 +163,5 @@ export async function setup(rt: Runtime, input: SetupInput) {
       created = existing === undefined
     }
   }
-  if (input.sameModel !== undefined || input.models) {
-    const stored: StoredModels = input.sameModel ? { sameModel: true } : { sameModel: false, ...input.models }
-    await rt.store.set(MODELS_KEY, JSON.parse(JSON.stringify(stored)))
-  }
-  return { agentFile: path, vault: rt.config.vault, created, models: ((await rt.store.get(MODELS_KEY)) ?? {}) as Record<string, unknown> }
+  return { agentFile: path, vault: rt.config.vault, created }
 }

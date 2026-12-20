@@ -1,11 +1,9 @@
 /** @jsxImportSource @opentui/solid */
-import { rm } from "node:fs/promises"
 import { Plugin } from "@opencode/plugin/tui"
 import type { PanelInput } from "@opencode/plugin/tui/context"
 import { createEffect, createSignal, For, on, Show } from "solid-js"
 import { localDate, shouldNotify } from "./notify.ts"
 import { Mathesis, type ModelRefInput } from "./rpc.ts"
-import { elapsed, parseVoice, preview, speak, spokenQuestion, startRecording, transcribe, withDictationHint, type Playback, type Recording } from "./voice.ts"
 
 type Context = Plugin.Context
 type FormSpec = { id: string; title: string; fields: unknown[]; metadata?: Record<string, unknown> }
@@ -31,31 +29,6 @@ export default Plugin.define({
     const at = (location?: Location) => ({ location: (location ?? here()) as never })
     const locationOf = (event: unknown) => (event as { location?: Location }).location
     const formLocations = new Map<string, Location | undefined>()
-    const voice = parseVoice(context.options.voice)
-    /** The question form on screen in each session, for dictation and read-aloud. */
-    const openForms = new Map<string, { form: FormSpec; location?: Location }>()
-    let recording: { recording: Recording; formID: string; location?: Location } | undefined
-    /**
-     * What the dictation status line shows: the recorder's state and start time, how many dictations each open form
-     * holds, and the transcripts this window heard for it (for the preview).
-     */
-    const [dictation, setDictation] = createSignal<{
-      state: "idle" | "recording" | "transcribing"
-      formID?: string
-      since?: number
-      counts: Record<string, number>
-      heard: Record<string, string[]>
-    }>({ state: "idle", counts: {}, heard: {} })
-    const setCount = (formID: string, count: number, heard: string[]) =>
-      setDictation((d) => ({ ...d, counts: { ...d.counts, [formID]: count }, heard: { ...d.heard, [formID]: heard } }))
-    // Ticks once a second while recording, for the timer in the status line.
-    const [clock, setClock] = createSignal(Date.now())
-    let clockTimer: ReturnType<typeof setInterval> | undefined
-    const stopClock = () => {
-      if (clockTimer) clearInterval(clockTimer)
-      clockTimer = undefined
-    }
-    let playback: Playback | undefined
 
     const viewing = (sessionID: string) => {
       const route = context.ui.router.current()
@@ -66,8 +39,7 @@ export default Plugin.define({
       formLocations.set(form.id, location)
       try {
         try {
-          const shown = voice.stt ? withDictationHint(form, key("mathesis.dictate")) : form
-          await context.client.session.form.create({ sessionID, ...shown } as never)
+          await context.client.session.form.create({ sessionID, ...form } as never)
         } catch (error) {
           // A form with this id already exists (another TUI, or a restart): nothing to do.
           const existing = await context.client.session.form.get({ sessionID, formID: form.id }).catch(() => undefined)
@@ -79,8 +51,6 @@ export default Plugin.define({
         await rpc().relay({ formID: form.id, cancelled: true, message: `the form could not be shown: ${errorText(error)}` }, at(location)).catch(() => {})
         throw error
       }
-      openForms.set(sessionID, { form, location })
-      if (voice.autoRead && voice.tts && viewing(sessionID)) speakForm(form)
       if (!viewing(sessionID)) {
         context.ui.toast.show({ title: "Mathesis question", message: form.title, sessionID, variant: "info", duration: 8000 })
         void context.attention.notify({ title: "Mathesis", message: form.title, notification: { when: "blurred" }, sound: { name: "question" } })
@@ -110,10 +80,7 @@ export default Plugin.define({
         else if (detail.state?.status === "cancelled") {
           await rpc().relay({ formID: question.form.id, cancelled: true, ...(detail.state.message ? { message: detail.state.message } : {}) }, at())
         }
-        else {
-          await rpc().shown({ formID: question.form.id }, at())
-          openForms.set(question.sessionID, { form: question.form })
-        }
+        else await rpc().shown({ formID: question.form.id }, at())
       }
     }
 
@@ -141,21 +108,19 @@ export default Plugin.define({
         rpc().events.on("questionClosed", (event) => {
           const { reason, sessionID, formID } = event.data as { reason: string; sessionID: string; formID: string }
           formLocations.delete(formID)
-          for (const [session, open] of openForms) if (open.form.id === formID) openForms.delete(session)
-          if (recording?.formID === formID) {
-            recording.recording.cancel()
-            recording = undefined
-          }
-          if (dictation().formID === formID) stopClock()
-          setDictation((d) => {
-            const { [formID]: _, ...counts } = d.counts
-            const { [formID]: __, ...heard } = d.heard
-            return { ...(d.formID === formID ? { state: "idle" as const } : { state: d.state, formID: d.formID, since: d.since }), counts, heard }
-          })
           changed()
-          if (reason === "aborted" || reason === "fallback") {
-            void context.client.session.form.cancel({ sessionID, formID, message: "The question was closed." }).catch(() => {})
-          }
+          // A form still open here is closed: the question ended without it (a fallback, an abort, or an answer given in
+          // another window, such as the Desktop app's question tab).
+          void context.client.session.form
+            .get({ sessionID, formID })
+            .then((form) => {
+              const status = (form as { state?: { status?: string } } | undefined)?.state?.status
+              if (status && status !== "answered" && status !== "cancelled") {
+                const message = reason === "answered" ? "Answered in another window." : "The question was closed."
+                return context.client.session.form.cancel({ sessionID, formID, message })
+              }
+            })
+            .catch(() => {})
         }),
         rpc().events.on("cardsChanged", (event) => {
           for (const id of (event.data as { added: string[] }).added) context.ui.toast.show({ message: `+1 card: ${id}`, variant: "success", duration: 3000 })
@@ -263,43 +228,42 @@ export default Plugin.define({
       }
     }
 
-    async function setupCommand() {
-      const same = await context.ui.dialog.confirm({
-        title: "Mathesis setup",
-        message: "Use one model for everything? (Recommended: the session's model is used for teaching, review and background work.)",
-        label: { confirm: "Yes, one model", cancel: "No, choose models" },
-      })
-      if (same === undefined) return
-      let models: Record<string, ModelRefInput> | undefined
-      if (same === false) {
-        await context.data.location.model.sync(context.location)
-        const available = context.data.location.model.list(context.location) ?? []
-        models = {}
-        for (const [role, label] of [
-          ["teach", "teaching (probe, plan, teach, practice)"],
-          ["recall", "spaced review (/recall)"],
-          ["background", "background work (summaries)"],
-        ] as const) {
-          const DEFAULT = "\u0000default"
-          const value = await context.ui.dialog.select({
-            title: `Model for ${label}`,
-            options: [
-              { title: "Same as the session's model", value: DEFAULT },
-              ...available.map((m) => ({ title: m.name, value: `${m.providerID}/${m.id}`, category: m.providerID })),
-            ],
-          })
-          if (value === undefined) return
-          if (value !== DEFAULT) {
-            const slash = value.indexOf("/")
-            models[role] = { providerID: value.slice(0, slash), id: value.slice(slash + 1) }
-          }
-        }
-      }
+    /** Moves a topic and everything of it to the vault's trash, after the learner picks it and confirms. */
+    async function forgetCommand(input?: string) {
+      let topics: { id: string; goal: string; ideas: number }[]
       try {
-        const result = (await rpc().setup(same ? { sameModel: true } : { sameModel: false, models }, at())) as {
-          agentFile: string
-          vault: string
-        }
+        topics = ((await rpc().topics({}, at())) as { topics: typeof topics }).topics
+      } catch (error) {
+        return context.ui.toast.show({ title: "Mathesis", message: errorText(error), variant: "error" })
+      }
+      const named = input?.trim()
+      const id =
+        named ||
+        (await context.ui.dialog.select({
+          title: "Mathesis: forget a topic",
+          placeholder: "Search topics",
+          options: topics.map((t) => ({ title: t.goal, value: t.id, description: `${t.ideas} card${t.ideas === 1 ? "" : "s"}` })),
+        }))
+      if (!id) return
+      const topic = topics.find((t) => t.id === id)
+      if (!topic) return context.ui.toast.show({ title: "Mathesis", message: `There is no topic "${id}".`, variant: "error" })
+      const sure = await context.ui.dialog.confirm({
+        title: `Forget "${topic.goal}"?`,
+        message: `Its note, ${topic.ideas} card${topic.ideas === 1 ? "" : "s"}, session notes and review history move to the .trash folder in your vault. To bring it back, move the files back.`,
+        label: { confirm: "Forget topic", cancel: "Keep it" },
+      })
+      if (!sure) return
+      try {
+        const result = (await rpc().forget({ topic: topic.id }, at())) as { trash: string }
+        context.ui.toast.show({ title: "Topic forgotten", message: `Moved to ${context.ui.format.path(result.trash)}`, variant: "success", duration: 8000 })
+      } catch (error) {
+        context.ui.toast.show({ title: "Mathesis", message: errorText(error), variant: "error" })
+      }
+    }
+
+    async function setupCommand() {
+      try {
+        const result = (await rpc().setup({}, at())) as { agentFile: string; vault: string }
         context.ui.toast.show({
           title: "Mathesis is set up",
           message: `Agent: ${context.ui.format.path(result.agentFile)} · Vault: ${context.ui.format.path(result.vault)}. Start with /learn.`,
@@ -364,14 +328,6 @@ export default Plugin.define({
         render: () => (
           <Show when={due() > 0}>
             <text fg={context.theme.text.muted}>{dueText()} · /recall</text>
-          </Show>
-        ),
-      }),
-      context.ui.slot({
-        append: "session.composer.top",
-        render: (input) => (
-          <Show when={dictationLine(input.sessionID)}>
-            <text fg={dictation().state === "recording" ? context.theme.text.base : context.theme.text.muted}>{dictationLine(input.sessionID)}</text>
           </Show>
         ),
       }),
@@ -458,130 +414,6 @@ export default Plugin.define({
       )
     }
 
-    const info = (message: string, variant: "info" | "success" | "warning" | "error" = "info", duration = 5000) =>
-      context.ui.toast.show({ title: "Mathesis", message, variant, duration })
-
-    /**
-     * The open question form in the session on screen. Another TUI connected to the same server may have claimed and
-     * created it; then this TUI asks the server for the session's open questions and remembers the form.
-     */
-    async function currentForm() {
-      const route = context.ui.router.current()
-      if (route.type !== "session") return undefined
-      const known = openForms.get(route.sessionID)
-      if (known) return known
-      const location = context.data.session.get(route.sessionID)?.location as Location | undefined
-      const { questions } = (await rpc()
-        .pending({ sessionID: route.sessionID }, at(location))
-        .catch(() => ({ questions: [] }))) as { questions: { sessionID: string; claimed: boolean; form: FormSpec }[] }
-      const question = questions.find((q) => q.sessionID === route.sessionID && q.claimed)
-      if (!question) return undefined
-      const open = { form: question.form, ...(location ? { location } : {}) }
-      openForms.set(route.sessionID, open)
-      changed()
-      return open
-    }
-
-    /** First press records, second press transcribes and attaches the text to the open question's thinking. */
-    async function dictate() {
-      if (recording) {
-        const { recording: active, formID, location } = recording
-        recording = undefined
-        stopClock()
-        setDictation((d) => ({ ...d, state: "transcribing", formID }))
-        let file: string | undefined
-        try {
-          file = await active.stop()
-          const text = await transcribe(voice.stt!, file)
-          if (!text) return info("Nothing was heard.", "warning")
-          const { accepted, count } = (await rpc().dictation({ formID, text }, at(location))) as { accepted: boolean; count: number }
-          if (accepted) {
-            setCount(formID, count, [...(dictation().heard[formID] ?? []), text])
-            info(`Spoken thinking added: ${text}`, "success", 8000)
-          } else info("The question was already closed.", "warning")
-        } catch (error) {
-          info(`Dictation failed: ${errorText(error)}`, "error", 8000)
-        } finally {
-          setDictation((d) => (d.formID === formID ? { ...d, state: "idle" } : d))
-          if (file) await rm(file, { force: true })
-        }
-        return
-      }
-      if (!voice.stt) return info("Dictation is off: set the plugin option voice.stt.")
-      const open = await currentForm()
-      if (!open) return info("No open Mathesis question in this session.")
-      try {
-        recording = { recording: startRecording(voice), formID: open.form.id, location: open.location }
-        const since = Date.now()
-        setClock(since)
-        clockTimer = setInterval(() => setClock(Date.now()), 1000)
-        setDictation((d) => ({ ...d, state: "recording", formID: open.form.id, since }))
-      } catch (error) {
-        info(`Could not start recording: ${errorText(error)}`, "error", 8000)
-      }
-    }
-
-    /** Drops the last dictation of the open question. */
-    async function undoDictation() {
-      const open = await currentForm()
-      if (!open) return info("No open Mathesis question in this session.")
-      try {
-        const { accepted, count } = (await rpc().dictation({ formID: open.form.id, undo: true }, at(open.location))) as { accepted: boolean; count: number }
-        setCount(open.form.id, count, accepted ? (dictation().heard[open.form.id] ?? []).slice(0, -1) : (dictation().heard[open.form.id] ?? []))
-        info(accepted ? `Last dictation removed${count ? ` (${count} left)` : ""}.` : "Nothing dictated for this question.", accepted ? "success" : "info")
-      } catch (error) {
-        info(errorText(error), "error")
-      }
-    }
-
-    const key = (id: string) => context.keymap.shortcuts(id)[0]
-    /** The dictation status line for a session's open question, or nothing. */
-    function dictationLine(sessionID: string): string | undefined {
-      const d = dictation()
-      tick()
-      const formID = openForms.get(sessionID)?.form.id
-      if (!formID) return undefined
-      const stop = key("mathesis.dictate")
-      if (d.formID === formID && d.state === "recording") {
-        return `● Recording ${elapsed(clock() - (d.since ?? clock()))}${stop ? ` · ${stop} to stop` : ""}`
-      }
-      if (d.formID === formID && d.state === "transcribing") return "Transcribing…"
-      const count = d.counts[formID] ?? 0
-      if (!count) return undefined
-      const undo = key("mathesis.dictate-undo")
-      const last = d.heard[formID]?.at(-1)
-      const said = last ? `: "${preview(last)}"` : " attached"
-      return `Spoken (${count})${said}, added on submit${undo ? ` · ${undo} undo` : ""}`
-    }
-
-    function speakForm(form: FormSpec) {
-      playback?.stop()
-      const current = speak(voice, voice.tts!, spokenQuestion(form))
-      playback = current
-      current.done
-        .catch((error) => info(`Read-aloud failed: ${errorText(error)}`, "error", 8000))
-        .finally(() => {
-          if (playback === current) playback = undefined
-        })
-    }
-
-    /** Reads the open question aloud; a second press stops it. */
-    async function readAloud() {
-      if (playback) {
-        playback.stop()
-        playback = undefined
-        return
-      }
-      if (!voice.tts) return info("Read-aloud is off: set the plugin option voice.tts.")
-      const open = await currentForm()
-      if (!open) return info("No open Mathesis question in this session.")
-      speakForm(open.form)
-    }
-    stops.push(() => {
-      recording?.recording.cancel()
-      stopClock()
-      playback?.stop()
-    })
 
     function panelKey(option: unknown): string {
       return typeof option === "string" && option.trim() ? option.trim().replace(/^ctrl\+x\s+/i, "<leader>") : "<leader>p"
@@ -652,6 +484,14 @@ export default Plugin.define({
           run: () => togglePanel(),
         },
         {
+          id: "mathesis.forget",
+          title: "Mathesis: forget a topic",
+          group: "Mathesis",
+          palette: true,
+          slash: { name: "mathesis-forget", arguments: true },
+          run: (input) => forgetCommand(input),
+        },
+        {
           id: "mathesis.setup",
           title: "Mathesis: setup",
           group: "Mathesis",
@@ -663,38 +503,6 @@ export default Plugin.define({
       bindings: ["mathesis.panel"],
     }))
 
-    // Voice commands in their own layer with a high priority, so their keys also work while a question form is open.
-    context.keymap.layer(() => ({
-      mode: "global",
-      priority: 1000,
-      commands: [
-        {
-          id: "mathesis.dictate",
-          title: "Mathesis: dictate thinking for the open question",
-          group: "Mathesis",
-          palette: true,
-          ...(voice.stt ? { bind: voice.dictateKey } : {}),
-          run: () => dictate(),
-        },
-        {
-          id: "mathesis.dictate-undo",
-          title: "Mathesis: remove the last dictation",
-          group: "Mathesis",
-          palette: true,
-          ...(voice.stt ? { bind: voice.undoKey } : {}),
-          run: () => undoDictation(),
-        },
-        {
-          id: "mathesis.read",
-          title: "Mathesis: read the open question aloud",
-          group: "Mathesis",
-          palette: true,
-          ...(voice.tts ? { bind: voice.readKey } : {}),
-          run: () => readAloud(),
-        },
-      ],
-      bindings: ["mathesis.dictate", "mathesis.dictate-undo", "mathesis.read"],
-    }))
 
     return () => stops.forEach((stop) => stop())
   },

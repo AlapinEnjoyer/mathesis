@@ -21,7 +21,8 @@ const MARGIN = 4
 export const MAP_PADDING = GAP_X / 2 + 2
 
 /** Foundations on top, each step below everything it needs; a wide layer breaks into rows so labels stay readable. */
-export function layoutPlan(steps: MapStep[]): MapLayout {
+export function layoutPlan(steps: MapStep[], options: { perRow?: number } = {}): MapLayout {
+  const perRow = Math.max(1, Math.floor(options.perRow ?? MAX_PER_ROW))
   const byN = new Map(steps.map((step) => [step.n, step]))
   const depth = new Map<number, number>()
   const depthOf = (n: number, seen = new Set<number>()): number => {
@@ -48,8 +49,8 @@ export function layoutPlan(steps: MapStep[]): MapLayout {
       return parents.length ? parents.reduce((sum, c) => sum + c, 0) / parents.length : n
     }
     const ordered = [...layer].sort((a, b) => score(a) - score(b) || a - b)
-    for (let i = 0; i < ordered.length; i += MAX_PER_ROW) {
-      const row = ordered.slice(i, i + MAX_PER_ROW)
+    for (let i = 0; i < ordered.length; i += perRow) {
+      const row = ordered.slice(i, i + perRow)
       row.forEach((n, index) => column.set(n, index - (row.length - 1) / 2))
       rows.push(row)
     }
