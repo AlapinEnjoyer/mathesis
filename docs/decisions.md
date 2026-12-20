@@ -285,3 +285,38 @@ and the spike results (`docs/spike.md`) hold the earlier decisions.
 - **Dictation sends a WAV through the `transcribe` RPC**, 16 kHz from Web Audio: no browser codec, no CORS with
   whisper-server. It reads `voice.stt` from the server options.
 - **Keys:** Desktop has no leader, so `mod+alt+v`, `mod+alt+z`, `mod+shift+m` (`mod+shift+v` is paste as plain text).
+
+## Refactor 0.8: voice out, old Desktop part out
+
+- **No voice feature.** Dictation (`voice.ts`, `wav.ts`, the broker's spoken text, RPC `dictation` and `transcribe`,
+  the TUI status line and keys) and read-aloud are removed. A system-wide dictation app (Hex) types into the focused
+  field, which works in the native TUI form, where Mathesis's own dictation could only attach text on the side.
+- **The 0.7 Desktop part is removed.** opencode 2.6 replaced the GUI plugin API: `@opencode/plugin/gui` is gone, and
+  Desktop loads Psychoscript plugins (`plugin.toml`, `defineWindow`, `@opencode/ui` nodes). In 2.6.3, Desktop does not
+  yet load a GUI part from an npm package ("pending runtime support"), so the new Desktop part starts as a local
+  plugin folder.
+- **Target opencode 2.6.3** (`mise.toml`, devDependencies, engines). The server and TUI parts typechecked unchanged
+  against it; OpenTUI peers move to `>=0.8.0` as `@opencode/plugin` 2.6.3 asks.
+- **Both clients stay.** The TUI keeps the full learning loop; features the terminal can't show well (drawn plan map,
+  dashboard, rich question panel) may be Desktop-only.
+- **The Desktop part (`gui/`) is a Psychoscript plugin**, plain JavaScript with JSDoc types checked against
+  `@opencode/plugin/gui-experimental` (`bun run typecheck`). It is found through the `./gui-experimental` export, which
+  points at `gui/plugin.toml`, and asks for one capability, `server-rpc`. It uses the same RPC contract as the TUI;
+  RPC events arrive as server events named `rpc.mathesis.<event>`, and RPC results come wrapped in `output`.
+- **No LaTeX in Desktop for now.** The host's markdown in a plugin panel shows `$…$` as is (seen in the question tab),
+  and the `math` hint showed in the chat as part of the learner's first message. Desktop sessions use the Unicode rule
+  like the TUI.
+- **Panel step rows carry their layer** (`step.layer`), so a client that draws the plan groups steps without parsing
+  the text rows.
+- **No model choice.** A session uses the model of the client that starts it: the TUI's selected model, or the model
+  of the Desktop session the command ran in (from the home screen, the server's default). The `models` option, the
+  stored choice and setup's model questions are gone; setup only writes the agent file and the vault folders.
+- **Forgetting a topic moves it to the trash, never deletes.** `Vault.forgetTopic` moves the topic note, the cards whose
+  `topic` is it, its session notes and their log lines to `.trash/<time>-<topic>/` in the vault layout, so moving the
+  files back restores it. Cards of other topics that build on a forgotten card keep their `requires` (their links stop
+  resolving). The log is rewritten under the vault's lock, but `appendLog` does not take that lock: a review logged in
+  the same moment as a forget could be lost. Rare (the learner starts both), and accepted.
+- **A question can show in two windows.** The TUI claims every question; Desktop claims only those of sessions open in
+  it. When the TUI won the claim for a session that is also open in Desktop, Desktop shows the question in its tab too
+  (from `pending`). The first answer counts; the TUI then cancels its native form if it is still open ("Answered in
+  another window."), after checking its state, so a form answered in the TUI is never marked cancelled.

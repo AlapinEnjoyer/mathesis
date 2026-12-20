@@ -470,6 +470,70 @@ export class Vault {
     return toTopic(id, note)
   }
 
+  /**
+   * Forgets a topic: its note, its own cards (`topic:` this one), its session notes and their lines in the review log
+   * move to `.trash/<time>-<topic>/` in the same layout, so moving them back restores it. Cards of other topics that
+   * build on a forgotten card keep their `requires`; their links to it stop resolving.
+   */
+  async forgetTopic(id: string, now: Date): Promise<{ trash: string; cards: number; sessions: number; reviews: number } | undefined> {
+    const topic = await this.readTopic(id)
+    if (!topic) return undefined
+    const { ideas } = await this.listIdeas()
+    const listed = new Set(topic.ideas)
+    const cards = ideas.filter((idea) => idea.topic === id || (!idea.topic && listed.has(idea.id))).map((idea) => idea.id)
+    const trash = join(this.root, ".trash", `${now.toISOString().replace(/[:.]/g, "-")}-${id}`)
+    const move = (path: string, folder: string) =>
+      this.withLock(path, async () => {
+        await mkdir(join(trash, folder), { recursive: true })
+        await rename(path, join(trash, folder, basename(path)))
+      })
+
+    let sessions = 0
+    const names = await readdir(this.sessionsDir).catch(() => [] as string[])
+    for (const name of names.filter((n) => n.endsWith(".md"))) {
+      const path = join(this.sessionsDir, name)
+      const note = await this.readNote(path).catch(() => undefined)
+      if (note && getData(note).topic === id) {
+        await move(path, "sessions")
+        sessions++
+      }
+    }
+
+    const forgotten = new Set(cards)
+    const reviews = await this.withLock(this.logPath, async () => {
+      let text: string
+      try {
+        text = await readFile(this.logPath, "utf8")
+      } catch (error) {
+        if ((error as NodeJS.ErrnoException).code === "ENOENT") return 0
+        throw error
+      }
+      const keep: string[] = []
+      const gone: string[] = []
+      for (const line of text.split("\n")) {
+        if (!line.trim()) continue
+        let ideaId: unknown
+        try {
+          ideaId = (JSON.parse(line) as { ideaId?: unknown }).ideaId
+        } catch {
+          // A line Mathesis cannot read stays where it is.
+        }
+        ;(typeof ideaId === "string" && forgotten.has(ideaId) ? gone : keep).push(line)
+      }
+      if (!gone.length) return 0
+      await mkdir(join(trash, "log"), { recursive: true })
+      await writeFile(join(trash, "log", basename(this.logPath)), `${gone.join("\n")}\n`, "utf8")
+      const tmp = join(dirname(this.logPath), `.${basename(this.logPath)}.${randomUUID()}.tmp`)
+      await writeFile(tmp, keep.length ? `${keep.join("\n")}\n` : "", "utf8")
+      await rename(tmp, this.logPath)
+      return gone.length
+    })
+
+    for (const card of cards) await move(this.ideaPath(card), "ideas")
+    await move(this.topicPath(id), "topics")
+    return { trash, cards: cards.length, sessions, reviews }
+  }
+
   // Sessions
 
   sessionNotePath(date: string, topic: string, kind: string) {

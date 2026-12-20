@@ -29,8 +29,6 @@ interface Entry {
   form: FormSpec
   claimed: boolean
   shown: boolean
-  /** Dictated thinking (TUI speech-to-text), added to the typed thinking when the form is answered. */
-  spoken: string[]
   startedAt: number
   /** Restarts the deadline: claim in time, then show the form in time, else the question falls back. */
   arm: (ms: number) => void
@@ -74,7 +72,6 @@ export class QuestionBroker {
         form,
         claimed: false,
         shown: false,
-        spoken: [],
         startedAt: this.now(),
         arm: (ms) => {
           if (timer) clearTimeout(timer)
@@ -130,25 +127,11 @@ export class QuestionBroker {
     for (const entry of [...this.entries.values()]) entry.finish({ kind: "aborted", cause: "unload" }, "aborted")
   }
 
-  /** Dictated thinking for an open question, kept until the form is answered; `undo` drops the last one. */
-  dictation(formID: string, change: { text?: string; undo?: boolean }): { accepted: boolean; count: number } {
-    const entry = this.entryForForm(formID)
-    if (!entry) return { accepted: false, count: 0 }
-    if (change.undo) {
-      const accepted = entry.spoken.pop() !== undefined
-      return { accepted, count: entry.spoken.length }
-    }
-    const text = change.text?.trim()
-    if (!text) return { accepted: false, count: entry.spoken.length }
-    entry.spoken.push(text)
-    return { accepted: true, count: entry.spoken.length }
-  }
-
   /** A form reply (from the server's event stream, or relayed by a TUI). Unknown or finished forms are ignored. */
   formReplied(formID: string, raw: Record<string, unknown>): boolean {
     const entry = this.entryForForm(formID)
     if (!entry) return false
-    const answer = withSpoken(parseFormAnswer(entry.question, raw), entry.spoken)
+    const answer = parseFormAnswer(entry.question, raw)
     entry.finish({ kind: "answer", answer, elapsedMs: this.now() - entry.startedAt }, "answered")
     return true
   }
@@ -177,10 +160,4 @@ export class QuestionBroker {
     const questionID = this.byForm.get(formID)
     return questionID ? this.entries.get(questionID) : undefined
   }
-}
-
-function withSpoken(answer: LearnerAnswer, spoken: string[]): LearnerAnswer {
-  if (answer.status === "cancelled" || spoken.length === 0) return answer
-  const thinking = [answer.thinking, `Spoken: ${spoken.join(" ")}`].filter(Boolean).join("\n")
-  return { ...answer, thinking }
 }

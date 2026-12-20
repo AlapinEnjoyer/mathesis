@@ -300,3 +300,37 @@ describe("shortGoal", () => {
     expect(cut.endsWith("…")).toBe(true)
   })
 })
+
+describe("forgetTopic", () => {
+  test("moves the topic, its own cards, its session notes and their log lines to the trash, in the vault layout", async () => {
+    await vault.updateTopic("hash", { goal: "hash maps", addIdeas: ["bucket", "probe"] }, now)
+    await vault.updateTopic("trees", { goal: "trees" }, now)
+    await vault.upsertIdea({ id: "bucket", topic: "hash", claim: "b" }, now)
+    await vault.upsertIdea({ id: "probe", topic: "hash", requires: ["bucket"], claim: "p" }, now)
+    await vault.upsertIdea({ id: "bst", topic: "trees", requires: ["bucket"], claim: "t" }, now)
+    await vault.appendSession({ sessionID: "s1", topic: "hash", kind: "learn", date: "2026-10-30" }, "q")
+    await vault.appendSession({ sessionID: "s2", topic: "trees", kind: "learn", date: "2026-10-30" }, "q")
+    const line = (ideaId: string) => JSON.stringify({ ts: now.toISOString(), ideaId, mode: "review", scheduled: true, correct: true, rating: "good" })
+    await writeFile(vault.logPath, `${line("bucket")}\n${line("bst")}\nnot json\n${line("probe")}\n`)
+
+    const result = await vault.forgetTopic("hash", now)
+    expect(result).toMatchObject({ cards: 2, sessions: 1, reviews: 2 })
+    const trash = result!.trash
+    expect(trash).toStartWith(join(root, ".trash"))
+    expect((await readdir(join(trash, "ideas"))).sort()).toEqual(["bucket.md", "probe.md"])
+    expect(await readdir(join(trash, "topics"))).toEqual(["hash.md"])
+    expect(await readdir(join(trash, "sessions"))).toEqual(["2026-10-30-hash-learn.md"])
+    expect(await readFile(join(trash, "log", "reviews.jsonl"), "utf8")).toBe(`${line("bucket")}\n${line("probe")}\n`)
+
+    // Everything of the other topic stays, including its card that builds on a forgotten one.
+    expect(await readFile(vault.logPath, "utf8")).toBe(`${line("bst")}\nnot json\n`)
+    expect((await vault.listIdeas()).ideas.map((idea) => idea.id)).toEqual(["bst"])
+    expect((await vault.readIdea("bst"))?.requires).toEqual(["bucket"])
+    expect((await vault.listTopics()).topics.map((topic) => topic.id)).toEqual(["trees"])
+    expect(await readdir(vault.sessionsDir)).toEqual(["2026-10-30-trees-learn.md"])
+  })
+
+  test("an unknown topic changes nothing", async () => {
+    expect(await vault.forgetTopic("nothing", now)).toBeUndefined()
+  })
+})

@@ -1,6 +1,6 @@
 {
   "name": "opencode-mathesis",
-  "version": "0.7.1",
+  "version": "0.8.0",
   "description": "Mathesis: probe, teach, practice and spaced repetition for opencode",
   "license": "AGPL-3.0-only",
   "type": "module",
@@ -23,16 +23,17 @@
   ],
   "engines": {
     "bun": ">=1.3.14",
-    "opencode": ">=2.2.1 <3"
+    "opencode": ">=2.6.6 <3"
   },
   "exports": {
     ".": "./src/server.ts",
     "./tui": "./dist/tui.js",
-    "./gui-experimental": "./dist/gui-experimental.cjs",
-    "./rpc": "./src/rpc.ts"
+    "./rpc": "./src/rpc.ts",
+    "./gui-experimental": "./gui/plugin.toml"
   },
   "files": [
     "dist",
+    "gui",
     "src",
     "LICENSE",
     "NOTICE.md",
@@ -40,8 +41,8 @@
   ],
   "scripts": {
     "test": "bun test",
-    "typecheck": "tsc --noEmit",
-    "build": "bun scripts/build-tui.ts && vite build",
+    "typecheck": "tsc --noEmit && tsc --noEmit -p gui/tsconfig.json",
+    "build": "bun scripts/build-tui.ts",
     "prepare": "bun run build",
     "prepack": "bun run build",
     "prepublishOnly": "bun run typecheck && bun test"
@@ -51,21 +52,19 @@
     "yaml": "^2.9.1"
   },
   "peerDependencies": {
-    "@opencode/plugin": ">=2.2.1 <3",
-    "@opentui/core": ">=0.7.0",
-    "@opentui/solid": ">=0.7.0",
+    "@opencode/plugin": ">=2.6.6 <3",
+    "@opentui/core": ">=0.8.0",
+    "@opentui/solid": ">=0.8.0",
     "solid-js": ">=1.9.0"
   },
   "devDependencies": {
-    "@opencode/plugin": "2.2.1",
-    "@opencode/theme": "2.2.1",
-    "@opentui/core": "0.7.0",
-    "@opentui/solid": "0.7.0",
+    "@opencode/plugin": "2.6.6",
+    "@opencode/theme": "2.6.6",
+    "@opentui/core": "0.8.4",
+    "@opentui/solid": "0.8.4",
     "@types/bun": "1.3.14",
     "solid-js": "1.9.12",
-    "typescript": "7.0.2",
-    "vite": "^8.3.6",
-    "vite-plugin-solid": "^2.11.15"
+    "typescript": "7.0.2"
   },
   "peerDependenciesMeta": {
     "@opentui/core": {

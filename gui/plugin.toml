@@ -1,0 +1,9 @@
+#:schema ../node_modules/@opencode/plugin/gui-experimental/plugin.schema.json
+id = "mathesis"
+name = "Mathesis"
+version = "0.8.0"
+contract = "1.22"
+description = "Probe, teach and spaced review in the Desktop app."
+entry = "init.js"
+capabilities = ["server-rpc"]
+license = "AGPL-3.0-only"
