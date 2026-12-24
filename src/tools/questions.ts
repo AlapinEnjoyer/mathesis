@@ -21,6 +21,42 @@ const ALL_TYPES = [...new Set(Object.values(PHASE_TYPES).flat())]
 const letter = (index: number) => String.fromCharCode(65 + index)
 const clock = (date: Date) => `${String(date.getHours()).padStart(2, "0")}:${String(date.getMinutes()).padStart(2, "0")}`
 
+const oneLine = (value: string) => value.replace(/\s+/g, " ").trim()
+
+/** Fisher–Yates on a copy. */
+export function shuffled<T>(items: readonly T[], random: () => number): T[] {
+  const out = [...items]
+  for (let i = out.length - 1; i > 0; i--) {
+    const j = Math.floor(random() * (i + 1))
+    ;[out[i], out[j]] = [out[j]!, out[i]!]
+  }
+  return out
+}
+
+/** The options in the order the learner sees, and where the correct one landed. Models put it at B far too often. */
+function readOptions(input: Record<string, unknown>, random: () => number): { options: string[]; correctIndex: number } {
+  const raw = input.options
+  if (!Array.isArray(raw) || raw.some((option) => typeof option !== "string" || !option.trim())) {
+    throw new Refusal("`options` must be a list of non-empty strings.")
+  }
+  const options = (raw as string[]).map((option) => option.trim())
+  if (options.length < 2 || options.length > 6) throw new Refusal("give 2–6 options.")
+  if (new Set(options.map(oneLine)).size !== options.length) throw new Refusal("options must be different from each other.")
+  if (options.every((option, i) => option.startsWith(`${letter(i)}.`) || option.startsWith(`${letter(i)})`))) {
+    throw new Refusal("write the options without letters; they are shuffled and lettered when they are shown.")
+  }
+  if (options.some((option) => /\bof the above\b/i.test(option))) {
+    throw new Refusal('options are shuffled, so none may say "of the above". Write each option as its own claim.')
+  }
+  // The key repeats the option's text, not its number: a wrong number is easy to write and marks right answers wrong.
+  const correct = oneLine(text((input.answerKey ?? {}) as Record<string, unknown>, "correctOption", { max: 4000 })!)
+  if (!options.some((option) => oneLine(option) === correct)) {
+    throw new Refusal(`answerKey.correctOption must repeat one of the options exactly:\n${options.map((option) => `- ${option}`).join("\n")}`)
+  }
+  const shown = shuffled(options, random)
+  return { options: shown, correctIndex: shown.findIndex((option) => oneLine(option) === correct) }
+}
+
 async function validateTarget(rt: Runtime, state: SessionState, type: QuestionType, input: Record<string, unknown>) {
   const nodeId = text(input, "nodeId", { optional: true })
   const ideaId = text(input, "ideaId", { optional: true })
@@ -163,7 +199,7 @@ export async function recordAnswer(
     status: answer.status,
     ...(answer.status === "dont_know" && question.kind === "quiz" ? { correct: false } : {}),
     ...(answer.status === "answered" && answer.choice !== undefined
-      ? { choice: answer.choice, correct: answer.choice === question.correctIndex }
+      ? { choice: answer.choice, chosen: question.options?.[answer.choice] ?? "", correct: answer.choice === question.correctIndex }
       : {}),
     ...(answer.status === "answered" && answer.text ? { text: answer.text } : {}),
     ...(answer.status === "answered" && answer.confidence !== undefined ? { confidence: answer.confidence } : {}),
@@ -186,7 +222,7 @@ export async function recordAnswer(
       .appendSession({ sessionID, topic: state.topic, kind: sessionKind(state.phase), date: today(now) }, noteBlock(question, record, now))
       .catch(() => {})
   }
-  return resultText(question, record, state?.phase)
+  return resultText(question, record, state)
 }
 
 function choiceText(question: OpenQuestion, index: number | undefined) {
@@ -207,8 +243,10 @@ function noteBlock(question: OpenQuestion, record: AnswerRecord, now: Date) {
   return lines.join("\n")
 }
 
-function resultText(question: OpenQuestion, record: AnswerRecord, phase: Phase | undefined): string {
+function resultText(question: OpenQuestion, record: AnswerRecord, state: SessionState | undefined): string {
   const lines = [`questionID: ${question.questionID}`]
+  // The learner's thinking may name options by what they saw: the terminal form numbers them, Desktop letters them.
+  if (question.options) lines.push(`Options as shown (numbered in the terminal: 1 = A, 2 = B, …): ${question.options.map((_, i) => choiceText(question, i)).join(" | ")}`)
   if (record.status === "dont_know") {
     lines.push('The learner answered "I don\'t know" (a genuine gap, not a wrong answer).')
   } else if (question.kind === "quiz") {
@@ -223,11 +261,12 @@ function resultText(question: OpenQuestion, record: AnswerRecord, phase: Phase |
   } else {
     lines.push(`Your committed answer: ${question.correctAnswer}`, "Grade the learner's answer strictly against it: correct, partial or wrong.")
   }
-  lines.push("", nextStep(question, record, phase))
+  lines.push("", nextStep(question, record, state))
   return lines.join("\n")
 }
 
-function nextStep(question: OpenQuestion, record: AnswerRecord, phase: Phase | undefined): string {
+function nextStep(question: OpenQuestion, record: AnswerRecord, state: SessionState | undefined): string {
+  const phase = state?.phase
   const passed = record.correct === true || (question.kind === "explain" && record.status === "answered")
   const misconception =
     record.status === "answered" && record.confidence !== undefined && record.confidence >= 70 && record.correct !== true
@@ -240,8 +279,11 @@ function nextStep(question: OpenQuestion, record: AnswerRecord, phase: Phase | u
       return passed
         ? `Next: if the check passed${question.kind === "explain" ? " (correct or partial by your grading)" : ""}, create the card with mathesis_idea_upsert (questionID ${question.questionID}${question.kind === "explain" ? ", with your verdict" : ""}), then continue.${misconception}`
         : `Next: the step did not land. Diagnose from the thinking, repair, and check again before building on it.${misconception}`
-    case "probe":
-      return `Next: choose the next probe question from this evidence.${misconception}`
+    case "probe": {
+      const asked = state?.answers?.filter((a) => a.type === "probe").length ?? 1
+      const gap = record.status === "dont_know" ? " The gap is found: do not ask the same thing again in other words." : ""
+      return `Next: that was probe question ${asked}.${gap} Ask another only if its answer could change where the lesson starts, the order of the ideas or how one is explained. Otherwise conclude with mathesis_probe_done and name what is untested.${misconception}`
+    }
     default:
       return phase === "review"
         ? `Next: record the outcome with mathesis_review_grade (questionID ${question.questionID}).${misconception}`
@@ -272,18 +314,18 @@ export const questionTools: ToolSpec[] = [
   {
     name: "quiz",
     description:
-      "Ask the learner ONE multiple-choice question and wait for the answer. The learner answers in a form with their choice (or \"I don't know\"), a confidence and optional thinking. Commit the answer key before asking: reason out the explanation first, then the correct index. The result gives the verdict, the confidence and the thinking.",
+      "Ask the learner ONE multiple-choice question and wait for the answer. The learner answers in a form with their choice (or \"I don't know\"), a confidence and optional thinking. Commit the answer key before asking: reason out the explanation first, then repeat the correct option's text. The options are shuffled before the learner sees them. The result gives the verdict, the confidence and the thinking.",
     input: schema.object(
       {
         question: schema.str("The question text (Markdown; no LaTeX unless the learner said their app renders it)."),
-        options: { type: "array", items: { type: "string" }, minItems: 2, maxItems: 6, description: "2–6 bare options, no reasoning in them." },
+        options: { type: "array", items: { type: "string" }, minItems: 2, maxItems: 6, description: "2–6 bare options, no letters and no reasoning in them. Shown in random order, so no option may refer to another." },
         answerKey: schema.object(
           {
-            explanation: schema.str("Why the correct option is correct, reasoned out BEFORE choosing the index. Shown to you after the answer."),
-            correctIndex: { type: "integer", minimum: 0, description: "0-based index of the correct option." },
+            explanation: schema.str("Why the correct option is correct, reasoned out BEFORE naming the option. Refer to options by content, never by letter. Shown to you after the answer."),
+            correctOption: schema.str("The correct option, repeated exactly as in `options`. It must be the one the explanation argues for."),
             ...answerKeyType,
           },
-          ["explanation", "correctIndex"],
+          ["explanation", "correctOption"],
         ),
         ...common,
       },
@@ -293,19 +335,8 @@ export const questionTools: ToolSpec[] = [
       await refuseWhileOpen(rt, call)
       const state = call.state!
       const prompt = text(input, "question", { max: 4000 })!
-      const raw = input.options
-      if (!Array.isArray(raw) || raw.some((option) => typeof option !== "string" || !option.trim())) {
-        throw new Refusal("`options` must be a list of non-empty strings.")
-      }
-      const options = (raw as string[]).map((option) => option.trim())
-      if (options.length < 2 || options.length > 6) throw new Refusal("give 2–6 options.")
-      if (new Set(options).size !== options.length) throw new Refusal("options must be different from each other.")
-      const key = (input.answerKey ?? {}) as Record<string, unknown>
-      const correctIndex = Number(key.correctIndex)
-      if (!Number.isInteger(correctIndex) || correctIndex < 0 || correctIndex >= options.length) {
-        throw new Refusal(`answerKey.correctIndex must be 0–${options.length - 1}.`)
-      }
-      const explanation = text(key, "explanation", { max: 4000 })!
+      const { options, correctIndex } = readOptions(input, rt.random ?? Math.random)
+      const explanation = text((input.answerKey ?? {}) as Record<string, unknown>, "explanation", { max: 4000 })!
       const type = questionType(input)
       const target = await validateTarget(rt, state, type, input)
       return ask(rt, call, {

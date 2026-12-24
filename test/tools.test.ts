@@ -9,11 +9,12 @@ import { review as fsrsReview } from "../src/srs/fsrs.ts"
 import { getSession, memoryStore, setPhase } from "../src/state.ts"
 import { panel } from "../src/panel.ts"
 import { status } from "../src/status.ts"
-import { readLog } from "../src/store/log.ts"
+import { appendLog, readLog } from "../src/store/log.ts"
 import { Vault } from "../src/store/vault.ts"
+import { lastAttempts } from "../src/tools/cards.ts"
 import { runTool, type ToolSpec } from "../src/tools/define.ts"
 import { practiceTools, rankTargets } from "../src/tools/practice.ts"
-import { noteLearnerReply, questionTools } from "../src/tools/questions.ts"
+import { noteLearnerReply, questionTools, shuffled } from "../src/tools/questions.ts"
 import { pickNext, reviewTools, suggestMode } from "../src/tools/review.ts"
 import { teachTools } from "../src/tools/teach.ts"
 import { topicTools } from "../src/tools/topics.ts"
@@ -56,6 +57,8 @@ beforeEach(async () => {
     broker,
     prompt: (phase) => `prompt for ${phase}`,
     now: () => clock,
+    // Keeps the options in the order written, so "0" is the first one.
+    random: () => 0.999,
     events: {
       planUpdated: (d) => events.push(`plan:${d.topic}`),
       cardsChanged: (d) => events.push(`cards:+${d.added.join(",")}~${d.updated.join(",")}`),
@@ -73,7 +76,7 @@ const PLAN = 'graph TD\n  sorted["Sorted array"] --> interval["Half-open interva
 const quiz = (extra: Record<string, unknown> = {}) => ({
   question: "Which interval keeps the target?",
   options: ["[5, 8)", "[4, 8)", "[0, 4)"],
-  answerKey: { explanation: "mid is excluded", correctIndex: 0 },
+  answerKey: { explanation: "mid is excluded", correctOption: "[5, 8)" },
   type: "check",
   nodeId: "interval",
   ...extra,
@@ -220,6 +223,60 @@ describe("cards only from passed checks", () => {
   })
 })
 
+describe("quiz options", () => {
+  test("options are shuffled; the verdict, the note and the result follow the shown order", async () => {
+    await toTeach()
+    rt.random = () => 0 // [a, b, c] is shown as [b, c, a]
+    let form: string[] = []
+    reply = (questionID) => {
+      const open = rt.store as unknown as { data: Map<string, { openQuestion: { questionID: string; options: string[] } }> }
+      const question = open.data.get(`session/${SESSION}`)!.openQuestion
+      expect(question.questionID).toBe(questionID)
+      form = question.options
+      return { answer: "2", confidence: "90", thinking: "B is off by one" }
+    }
+    const result = await call("quiz", quiz())
+    expect(form).toEqual(["[4, 8)", "[0, 4)", "[5, 8)"])
+    expect(result).toContain("Options as shown (numbered in the terminal: 1 = A, 2 = B, …): A. [4, 8) | B. [0, 4) | C. [5, 8)")
+    expect(result).toContain("Verdict: CORRECT")
+    expect(result).toContain("Correct answer: C. [5, 8)")
+    expect((await getSession(rt.store, SESSION))?.answers?.at(-1)).toMatchObject({ choice: 2, chosen: "[5, 8)", correct: true })
+  })
+
+  test("over many questions the correct option lands on every position", () => {
+    const seen = [0, 0, 0, 0]
+    for (let i = 0; i < 4000; i++) seen[shuffled(["right", "x", "y", "z"], Math.random).indexOf("right")]!++
+    for (const count of seen) expect(count).toBeGreaterThan(800)
+  })
+
+  test("the key must repeat an option; lettered options and `of the above` are refused", async () => {
+    await toTeach()
+    const missing = await call("quiz", quiz({ answerKey: { explanation: "e", correctOption: "[5, 9)" } }))
+    expect(missing).toContain("must repeat one of the options exactly")
+    expect(missing).toContain("- [5, 8)")
+    expect(await call("quiz", quiz({ answerKey: { explanation: "e", correctIndex: 0 } }))).toContain("correctOption")
+    expect(await call("quiz", quiz({ options: ["A. x", "B. y"], answerKey: { explanation: "e", correctOption: "A. x" } }))).toContain("without letters")
+    expect(await call("quiz", quiz({ options: ["x", "All of the above"], answerKey: { explanation: "e", correctOption: "x" } }))).toContain("of the above")
+    expect(asked.length).toBe(0)
+    // Only spacing may differ.
+    reply = () => ({ answer: "0", confidence: "90" })
+    expect(await call("quiz", quiz({ answerKey: { explanation: "e", correctOption: " [5,  8) " } }))).toContain("Verdict: CORRECT")
+  })
+})
+
+describe("probe length", () => {
+  test("each probe answer says how many were asked and when to stop; untested ground is written down", async () => {
+    await call("topic_start", { goal: "how binary search finds its bounds" })
+    const ask = () => call("quiz", quiz({ type: "probe", nodeId: undefined }))
+    reply = () => ({ answer: "0", confidence: "90" })
+    expect(await ask()).toContain("that was probe question 1. Ask another only if")
+    reply = () => ({ answer: "idk" })
+    expect(await ask()).toContain("that was probe question 2. The gap is found: do not ask the same thing again")
+    await call("probe_done", { summary: "s", strands: [{ strand: "arrays", floor: "f", ceiling: "not reached", untested: "off-by-one errors", buildFrom: "b" }] })
+    expect((await rt.vault.readTopic("binary-search-finds-its-bounds"))?.assessment).toContain("- Untested, check in the teaching: off-by-one errors")
+  })
+})
+
 describe("fallback without a TUI", () => {
   test("the question falls back and the reply is recorded with answer_record", async () => {
     await toTeach()
@@ -335,13 +392,13 @@ describe("phase 2 review fixes", () => {
 
   test("blank options are refused, not dropped", async () => {
     await toTeach()
-    expect(await call("quiz", quiz({ options: ["A", " ", "B"], answerKey: { explanation: "e", correctIndex: 2 } }))).toContain("non-empty strings")
+    expect(await call("quiz", quiz({ options: ["A", " ", "B"], answerKey: { explanation: "e", correctOption: "B" } }))).toContain("non-empty strings")
   })
 
   test("a `type` inside answerKey is accepted; no type at all is refused", async () => {
     await toTeach()
     expect(await call("quiz", quiz({ type: undefined }))).toContain("`type` must be one of")
-    const result = await call("quiz", quiz({ type: undefined, answerKey: { explanation: "e", correctIndex: 0, type: "check" } }))
+    const result = await call("quiz", quiz({ type: undefined, answerKey: { explanation: "e", correctOption: "[5, 8)", type: "check" } }))
     expect(result).toContain("fallback: true")
     expect((await getSession(rt.store, SESSION))?.openQuestion?.type).toBe("check")
   })
@@ -397,7 +454,7 @@ describe("spaced review", () => {
     await rt.vault.setSrs("slope", { ...(await rt.vault.readIdea("slope"))!.srs!, due: new Date(clock.getTime() + 20 * day).toISOString() })
     reply = () => ({ answer: "1", confidence: "90" })
     expect(await call("review_next")).toContain("ideaId: chain-rule")
-    const asked = await call("quiz", { question: "New wording?", options: ["a", "b"], answerKey: { explanation: "e", correctIndex: 0 }, type: "recall", ideaId: "chain-rule" })
+    const asked = await call("quiz", { question: "New wording?", options: ["a", "b"], answerKey: { explanation: "e", correctOption: "a" }, type: "recall", ideaId: "chain-rule" })
     expect(asked).toContain("mathesis_review_grade")
     const graded = await call("review_grade", { questionID: lastQuestionID(asked) })
     expect(graded).toContain("Rated again (a lapse)")
@@ -413,6 +470,30 @@ describe("spaced review", () => {
     expect(await call("review_grade", { questionID: lastQuestionID(asked) })).toContain("already used")
   })
 
+  test("the next review of a card shows how the learner answered before, newest first", async () => {
+    // A line from before 0.8.1 has no answer or thinking.
+    await appendLog(rt.vault.logPath, { ts: "2026-10-01T10:00:00.000Z", ideaId: "chain-rule", mode: "teach", scheduled: true, type: "check", questionStem: "Old one?", correct: true, confidence: 70, rating: "good" })
+    reply = () => ({ answer: "1", confidence: "90", thinking: "the outer\nfunction wins" })
+    await call("review_next")
+    const asked = await call("quiz", { question: "New wording?", options: ["a", "b"], answerKey: { explanation: "e", correctOption: "a" }, type: "recall", ideaId: "chain-rule" })
+    await call("review_grade", { questionID: lastQuestionID(asked) })
+    expect((await readLog(rt.vault.logPath)).entries[1]).toMatchObject({ answer: "b", thinking: "the outer function wins" })
+
+    await setPhase(rt.store, "ses_next", "review", {}, clock)
+    clock = new Date(clock.getTime() + 60 * day)
+    const { entries } = await readLog(rt.vault.logPath)
+    expect(lastAttempts(entries, "chain-rule", 3)).toEqual([
+      '- 2026-10-30, recall: wrong, 90% sure. Asked: "New wording?" Answered: "b" Thinking: "the outer function wins"',
+      '- 2026-10-01, check: right, 70% sure. Asked: "Old one?"',
+    ])
+    expect(lastAttempts(entries, "slope", 3)).toEqual([]) // only pulled, never answered
+    await rt.vault.setSrs("chain-rule", { ...(await rt.vault.readIdea("chain-rule"))!.srs!, due: "2026-10-02T10:00:00.000Z" })
+    const served = await runTool(tools.get("review_next")!, rt, {}, { sessionID: "ses_next", signal: new AbortController().signal, progress: async () => {} })
+    expect(served).toContain("ideaId: chain-rule")
+    expect(served).toContain("### Last attempts, newest first")
+    expect(served).toContain('Answered: "b"')
+  })
+
   test("free recall needs the agent's verdict; the next card switches topic", async () => {
     reply = () => ({ answer: "it composes derivatives", confidence: "60" })
     await call("review_next")
@@ -424,7 +505,7 @@ describe("spaced review", () => {
   })
 
   test("review questions and grades are bound to the served card", async () => {
-    const q = (ideaId: string) => ({ question: `About ${ideaId}?`, options: ["a", "b"], answerKey: { explanation: "e", correctIndex: 0 }, type: "recall", ideaId })
+    const q = (ideaId: string) => ({ question: `About ${ideaId}?`, options: ["a", "b"], answerKey: { explanation: "e", correctOption: "a" }, type: "recall", ideaId })
     expect(await call("quiz", q("slope"))).toContain("call mathesis_review_next first")
     await call("review_next") // serves chain-rule
     expect(await call("quiz", q("future"))).toContain("the card being reviewed is `chain-rule`")
@@ -446,7 +527,7 @@ describe("spaced review", () => {
   test("a dismissed review question skips the card for the session", async () => {
     await call("review_next")
     reply = () => ({}) // an empty form reply counts as dismissed
-    const q = { question: "Dismiss me", options: ["a", "b"], answerKey: { explanation: "e", correctIndex: 0 }, type: "recall", ideaId: "chain-rule" }
+    const q = { question: "Dismiss me", options: ["a", "b"], answerKey: { explanation: "e", correctOption: "a" }, type: "recall", ideaId: "chain-rule" }
     expect(await call("quiz", q)).toContain("skipped for this session")
     expect((await getSession(rt.store, SESSION))?.done).toEqual(["chain-rule"])
     expect((await rt.vault.readIdea("chain-rule"))?.askedBefore).toContain("Dismiss me")
@@ -459,11 +540,11 @@ describe("spaced review", () => {
     await setPhase(rt.store, SESSION, "review", { topic: "calculus" }, clock)
     await rt.vault.setSrs("slope", { ...(await rt.vault.readIdea("slope"))!.srs!, due: new Date(clock.getTime() - 9 * 86_400_000).toISOString() })
     expect(await call("review_next")).toContain("ideaId: slope")
-    await call("review_grade", { questionID: lastQuestionID(await call("quiz", { question: "s?", options: ["a", "b"], answerKey: { explanation: "e", correctIndex: 0 }, type: "recall", ideaId: "slope" })) })
+    await call("review_grade", { questionID: lastQuestionID(await call("quiz", { question: "s?", options: ["a", "b"], answerKey: { explanation: "e", correctOption: "a" }, type: "recall", ideaId: "slope" })) })
     const slopeAfter = (await rt.vault.readIdea("slope"))!.srs
     reply = () => ({ answer: "1", confidence: "80" })
     expect(await call("review_next")).toContain("ideaId: chain-rule")
-    const graded = await call("review_grade", { questionID: lastQuestionID(await call("quiz", { question: "c?", options: ["a", "b"], answerKey: { explanation: "e", correctIndex: 0 }, type: "recall", ideaId: "chain-rule" })) })
+    const graded = await call("review_grade", { questionID: lastQuestionID(await call("quiz", { question: "c?", options: ["a", "b"], answerKey: { explanation: "e", correctOption: "a" }, type: "recall", ideaId: "chain-rule" })) })
     expect(graded).toContain("(a lapse)")
     expect(graded).not.toContain("foundations are due now")
     expect((await rt.vault.readIdea("slope"))!.srs).toEqual(slopeAfter)
@@ -473,8 +554,8 @@ describe("spaced review", () => {
   })
 
   test("questions need an existing card; the cap and an empty queue close the session", async () => {
-    expect(await call("quiz", { question: "q", options: ["a", "b"], answerKey: { explanation: "e", correctIndex: 0 }, type: "recall", ideaId: "nope" })).toContain("no card `nope`")
-    expect(await call("quiz", { question: "q", options: ["a", "b"], answerKey: { explanation: "e", correctIndex: 0 }, type: "check", ideaId: "slope" })).toContain("not used in the review phase")
+    expect(await call("quiz", { question: "q", options: ["a", "b"], answerKey: { explanation: "e", correctOption: "a" }, type: "recall", ideaId: "nope" })).toContain("no card `nope`")
+    expect(await call("quiz", { question: "q", options: ["a", "b"], answerKey: { explanation: "e", correctOption: "a" }, type: "check", ideaId: "slope" })).toContain("not used in the review phase")
     rt.config.reviewCap = 1
     await setPhase(rt.store, SESSION, "review", { done: ["slope"] }, clock)
     expect(await call("review_next")).toContain("Session cap reached")
@@ -533,7 +614,7 @@ describe("practice", () => {
 
   test("a problem is a series of attempts: only the concluded problem is recorded", async () => {
     const before = (await rt.vault.readIdea("chain-rule"))!.srs
-    const ask = () => call("quiz", { question: `Problem ${Math.random()}`, options: ["a", "b"], answerKey: { explanation: "e", correctIndex: 0 }, type: "composition", ideaId: "chain-rule" })
+    const ask = () => call("quiz", { question: `Problem ${Math.random()}`, options: ["a", "b"], answerKey: { explanation: "e", correctOption: "a" }, type: "composition", ideaId: "chain-rule" })
     reply = () => ({ answer: "idk" })
     expect(await ask()).toContain("request for help: give the next hint rung")
     reply = () => ({ answer: "0", confidence: "60" })
@@ -550,7 +631,7 @@ describe("practice", () => {
 
   test("two concluded misses on a target advise a switch; misses are listed for retest", async () => {
     reply = () => ({ answer: "1", confidence: "60" })
-    const ask = () => call("quiz", { question: `Problem ${Math.random()}`, options: ["a", "b"], answerKey: { explanation: "e", correctIndex: 0 }, type: "recall", ideaId: "product-rule" })
+    const ask = () => call("quiz", { question: `Problem ${Math.random()}`, options: ["a", "b"], answerKey: { explanation: "e", correctOption: "a" }, type: "recall", ideaId: "product-rule" })
     const first = await call("practice_record", { questionID: lastQuestionID(await ask()), miss: "discrimination" })
     expect(first).toContain("missed, discrimination miss")
     expect(first).toContain("one notch easier")
@@ -561,7 +642,7 @@ describe("practice", () => {
 
   test("a deleted card is refused before its answer is used", async () => {
     reply = () => ({ answer: "0", confidence: "60" })
-    const id = lastQuestionID(await call("quiz", { question: "q", options: ["a", "b"], answerKey: { explanation: "e", correctIndex: 0 }, type: "recall", ideaId: "slope" }))
+    const id = lastQuestionID(await call("quiz", { question: "q", options: ["a", "b"], answerKey: { explanation: "e", correctOption: "a" }, type: "recall", ideaId: "slope" }))
     await rm(join(root, "ideas", "slope.md"))
     expect(await call("practice_record", { questionID: id })).toContain("no longer exists")
   })

@@ -1,4 +1,4 @@
-<!-- Adapted from LearnHarness (AGPL-3.0), src/agent/prompts/teacher/10-planning.md, 2026-10-30; modified -->
+<!-- Adapted from LearnHarness (AGPL-3.0), src/agent/prompts/teacher/10-planning.md, 2026-12-23; modified -->
 # The plan
 
 ## Planning: think hard here
@@ -7,7 +7,7 @@ This is the highest-leverage step. With the probe assessment (in the topic note;
 
 - Scope the field: its core concepts, the real first principles, standard framings, common gotchas. Where your picture is less than clear, verify before you plan.
 - Which unconditional truths does it rest on? Is there a clean atomic unit ("ALL X is done through …")?
-- Which of those does the learner already hold? Build from there: not below it, not above it. The plan is the **minimal tree**: nothing they already hold is re-taught, nothing off the path to the goal is taught however interesting.
+- What can the learner reason from? Build from the ground the evidence supports: not below it, not above it. What the probe left untested is neither a gap nor proof of understanding: carry it into the plan as something to check before the first step that builds on it. The plan is the **minimal tree**: nothing they already hold is re-taught, nothing off the path to the goal is taught however interesting.
 - What is the motivated discovery path from those truths to the goal?
 - Socratic or expository for each stretch?
 

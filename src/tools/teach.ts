@@ -3,7 +3,7 @@ import { parsePlan, planToMermaid, readPlan, renderPlanDiagram, renderPlanTree, 
 import { Refusal, dueLabel, sessionKind, type Runtime } from "../runtime.ts"
 import { rate, review, type Grade } from "../srs/fsrs.ts"
 import { mutateSession, setPhase, updateSession, type AnswerRecord, type SessionState } from "../state.ts"
-import { appendLog } from "../store/log.ts"
+import { appendLog, learnerWords } from "../store/log.ts"
 import { isSlug, slugify, today } from "../store/vault.ts"
 import { oneOf, schema, text, textList, type ToolSpec } from "./define.ts"
 import { refuseWhileOpen } from "./topics.ts"
@@ -70,7 +70,7 @@ export const teachTools: ToolSpec[] = [
   {
     name: "probe_done",
     description:
-      "End the probe: record the learner assessment (one entry per dependency strand) in the topic note and move this session to the teach phase. Call exactly once, when every strand is bracketed and the goal is concrete. Refused while a question is open.",
+      "End the probe: record the learner assessment (one entry per dependency strand) in the topic note and move this session to the teach phase. Call exactly once, when the goal is concrete and the evidence is enough to choose a starting point and plan the path. Do not force a miss: say what is untested instead. Refused while a question is open.",
     input: schema.object(
       {
         summary: schema.str("Overall synthesis: the concrete goal and where the teaching should enter."),
@@ -81,9 +81,10 @@ export const teachTools: ToolSpec[] = [
           items: schema.object(
             {
               strand: schema.str("The dependency strand, e.g. 'the derivative as a limit'."),
-              floor: schema.str("What the learner reliably gets right."),
-              ceiling: schema.str("Where it runs out: wrong or unknown."),
+              floor: schema.str("What the learner can reason from, and how they connect it. A right pick alone is weak evidence: say so."),
+              ceiling: schema.str("Where their reasoning ran out: wrong or unknown. If they showed all the lesson needs, write \"not reached\"."),
               misconceptions: schema.list("Misconceptions found, in the learner's terms."),
+              untested: schema.str("What was not tested and must be checked in the teaching before anything is built on it."),
               buildFrom: schema.str("What the lesson should build from."),
             },
             ["strand", "floor", "ceiling", "buildFrom"],
@@ -100,11 +101,13 @@ export const teachTools: ToolSpec[] = [
       const now = rt.now()
       const blocks = (input.strands as Record<string, unknown>[]).map((strand) => {
         const misconceptions = textList(strand, "misconceptions")
+        const untested = text(strand, "untested", { optional: true, max: 2000 })
         return [
           `### ${text(strand, "strand", { max: 200 })}`,
           `- Floor: ${text(strand, "floor", { max: 2000 })}`,
           `- Ceiling: ${text(strand, "ceiling", { max: 2000 })}`,
           `- Misconceptions: ${misconceptions.length ? misconceptions.join("; ") : "none found"}`,
+          ...(untested ? [`- Untested, check in the teaching: ${untested}`] : []),
           `- Build from: ${text(strand, "buildFrom", { max: 2000 })}`,
         ].join("\n")
       })
@@ -239,6 +242,7 @@ export const teachTools: ToolSpec[] = [
           questionStem: record.prompt,
           correct,
           ...(record.confidence !== undefined ? { confidence: record.confidence } : {}),
+          ...learnerWords(record),
           rating: grade,
           ...(record.elapsedMs !== undefined ? { elapsedMs: record.elapsedMs } : {}),
         })
@@ -329,6 +333,7 @@ export const teachTools: ToolSpec[] = [
         ...(record ? { type: record.type, questionStem: record.prompt } : {}),
         correct: false,
         ...(record?.confidence !== undefined ? { confidence: record.confidence } : {}),
+        ...(record ? learnerWords(record) : {}),
         rating: grade,
       })
       if (topic && (await rt.vault.readTopic(topic).catch(() => undefined))) await addToTopic(rt, topic, id, now)
