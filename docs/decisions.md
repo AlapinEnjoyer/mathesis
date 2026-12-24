@@ -320,3 +320,21 @@ and the spike results (`docs/spike.md`) hold the earlier decisions.
   it. When the TUI won the claim for a session that is also open in Desktop, Desktop shows the question in its tab too
   (from `pending`). The first answer counts; the TUI then cancels its native form if it is still open ("Answered in
   another window."), after checking its state, so a form answered in the TUI is never marked cancelled.
+
+## 0.8.1: quiz key, shorter probe, past attempts
+
+From the LearnHarness changes up to 2026-12-23 and the first real `/learn` session (17 questions).
+
+- **Quiz options are shuffled by the tool.** The model put the correct option at B in 15 of 17 questions. The order is
+  random per question and stored with it, so the form, the verdict and the session note agree. The result lists the
+  options as shown, because the learner's thinking may name letters.
+- **The key repeats the option's text (`correctOption`), not its number.** In that session one key pointed at an option
+  the explanation called wrong. LearnHarness keys by text too. A key that matches no option is refused, with the list.
+- **The probe stops when the lesson can be planned.** The old rule ("a strand that never breaks is not done") led to
+  15 probe questions, one of them a repeat right after "I don't know". Now a question must be able to change the
+  lesson; `probe_done` takes `untested` per strand, and the teaching checks that before it builds on it. Each probe
+  result says how many were asked. There is no hard limit: subjects differ.
+- **Past attempts come from the log, not the session notes.** An all-topics `/recall` has no session note. Log entries
+  now keep the learner's answer and thinking (at most 600 characters each); older lines show without them.
+- **The FSRS rating table is unchanged.** The confidence prompt now says a confident right pick without reasoning is
+  weak evidence, but such a check is still rated Easy at 90% unless the agent passes `cleanReasoning: false`.

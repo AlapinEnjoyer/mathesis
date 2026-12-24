@@ -1,7 +1,7 @@
 import { Refusal, type Runtime } from "../runtime.ts"
 import { dueFirst, endOfDay, parseDate, pullForward, rate, review, type Grade, type Srs } from "../srs/fsrs.ts"
 import { mutateSession } from "../state.ts"
-import { appendLog } from "../store/log.ts"
+import { appendLog, learnerWords, readLog } from "../store/log.ts"
 import { today, type Idea } from "../store/vault.ts"
 import { cardDetail, dueText, localDay } from "./cards.ts"
 import { oneOf, schema, text, type ToolSpec } from "./define.ts"
@@ -44,7 +44,7 @@ export const reviewTools: ToolSpec[] = [
   {
     name: "review_next",
     description:
-      "Serve the next card for spaced review: its claim, why, foundations, known misconceptions, the question stems asked before (do not reuse their wording) and a suggested mode. Ask about exactly this card. Returns no card when nothing is due or the session cap is reached.",
+      "Serve the next card for spaced review: its claim, why, foundations, known misconceptions, the learner's last attempts, the question stems asked before (do not reuse their wording) and a suggested mode. Ask about exactly this card. Returns no card when nothing is due or the session cap is reached.",
     input: schema.object({}),
     async run(_input, call, rt) {
       await refuseWhileOpen(rt, call)
@@ -81,7 +81,7 @@ export const reviewTools: ToolSpec[] = [
         `Kind: ${idea.kind}${idea.topic ? ` · topic: ${idea.topic}` : ""} · ${dueText(idea, rt.now())} · reviews: ${idea.srs?.reps ?? 0}, lapses: ${idea.srs?.lapses ?? 0}`,
         `Suggested mode: ${suggestMode(idea)}`,
         "",
-        ...(await cardDetail(rt, idea)),
+        ...(await cardDetail(rt, idea, (await readLog(rt.vault.logPath)).entries)),
       ].join("\n")
     },
   },
@@ -147,6 +147,7 @@ export const reviewTools: ToolSpec[] = [
         correct,
         ...(record.confidence !== undefined ? { confidence: record.confidence } : {}),
         ...(record.status === "dont_know" ? { dontKnow: true } : {}),
+        ...learnerWords(record),
         rating: rated.grade,
         ...(lapse ? { lapse: true } : {}),
         ...(record.elapsedMs !== undefined ? { elapsedMs: record.elapsedMs } : {}),

@@ -36,6 +36,9 @@ export interface ReviewEntry {
   /** Practice: the highest hint rung used ("R0"–"R5"), and the kind of miss. */
   hints?: string
   miss?: string
+  /** What the learner answered and thought, shortened. Shown with the card in later reviews. */
+  answer?: string
+  thinking?: string
 }
 
 /** A lapse of `cause` moved this foundation's due date forward. Always scheduled. */
@@ -45,6 +48,22 @@ export interface PullEntry {
   sessionID?: string
   mode: "pull"
   cause: string
+}
+
+const TEXT_KEPT = 600
+
+/** The learner's own words for a log entry: the chosen option or free-recall text, and the thinking note. */
+export function learnerWords(record: { chosen?: string; text?: string; thinking?: string }): Pick<ReviewEntry, "answer" | "thinking"> {
+  const answer = clip(record.chosen ?? record.text, TEXT_KEPT)
+  const thinking = clip(record.thinking, TEXT_KEPT)
+  return { ...(answer ? { answer } : {}), ...(thinking ? { thinking } : {}) }
+}
+
+/** One line, at most `max` characters. */
+export function clip(value: unknown, max: number): string {
+  if (typeof value !== "string") return ""
+  const line = value.replace(/\s+/g, " ").trim()
+  return line.length > max ? `${line.slice(0, max - 1).trimEnd()}…` : line
 }
 
 export type LogEntry = ReviewEntry | PullEntry
