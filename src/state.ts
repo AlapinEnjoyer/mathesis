@@ -36,6 +36,8 @@ export type AnswerRecord = {
   /** Multiple choice: graded mechanically. Free recall: undefined until the agent grades it. */
   correct?: boolean
   choice?: number
+  /** Multiple choice: the text of the chosen option. */
+  chosen?: string
   text?: string
   confidence?: number
   thinking?: string

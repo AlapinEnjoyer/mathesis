@@ -9,7 +9,8 @@ Mathesis is licensed under the GNU Affero General Public License v3.0 (see `LICE
 Mathesis adapts ideas, tool shapes and prompt text from
 [LearnHarness](https://github.com/amosblomqvist/learnharness) by Amos Blomqvist,
 which is licensed under the GNU Affero General Public License v3.0.
-Reference commit: `dc4c398d5167865b84b0ccb3ec809eb88bf8f65f` (2026-10-29).
+Reference commit: `dc4c398d5167865b84b0ccb3ec809eb88bf8f65f` (2026-10-29); later prompt updates from
+`feda548a` (2026-12-23).
 
 Each adapted file starts with a comment of this form:
 

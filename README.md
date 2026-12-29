@@ -3,8 +3,8 @@
 Mathesis (Greek μάθησις, "learning") is an [opencode](https://opencode.ai) v2 plugin that teaches you a subject at the
 edge of what you already understand, and then keeps it in your memory with spaced repetition.
 
-1. **Probe** finds where your understanding of each prerequisite ends: something you reliably get right (a floor) and
-   something you get wrong or don't know (a ceiling), from your answers, your confidence and your reasoning.
+1. **Probe** finds what you can already reason from and where your reasoning runs out, from your answers, your confidence
+   and your thinking. It asks only what would change the lesson, then stops; the rest is checked while teaching.
 2. **Plan** writes a dependency map from what you already hold to your goal.
 3. **Teach** goes one reasoning step at a time: predict → teach → check. A gap is repaired before anything is built on it.
 4. **Spaced review** schedules every idea you demonstrated with [FSRS](https://github.com/open-spaced-repetition/ts-fsrs),
@@ -120,7 +120,7 @@ takes the rest. This uses opencode's experimental GUI plugin API, which can chan
   ideas/<id>.md                        one idea = one card
   topics/<id>.md                       goal, probe assessment, plan, links to the ideas
   sessions/<date>-<topic>-<kind>.md    every question with your answer, confidence and thinking
-  log/reviews.jsonl                    every review, so the schedule can be rebuilt
+  log/reviews.jsonl                    every review with your answer, so the schedule can be rebuilt
 ```
 
 An idea note:

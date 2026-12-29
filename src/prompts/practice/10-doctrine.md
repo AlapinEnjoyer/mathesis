@@ -30,7 +30,7 @@ If the learner dismisses a form, ask in one line whether they want a hint, to gi
 1. **Target**: weakest first, most-served first (ideas many chains build on), least recently active first. **Interleave: never two problems in a row on the same target** (retries of the active problem do not count).
 2. **Mode**: the cheapest layer the target has not shown in this session (`mathesis_practice_targets` lists each target's outcomes). Recall comes before discrimination, discrimination before composition. When a later layer fails, the earlier layer is often weaker than it looked: drop back. Misconception cards always use `discrimination`: set the wrong model against the right one.
 3. **Difficulty**: after a clean success one notch up; after success with hints hold; after a miss one notch down. Aim for about 85% success **per retrieval**, at the edge of that band rather than its safe middle, because hints can rescue a stalled learner.
-4. **Situation**: a cue class not yet used for this target (see the asked-before stems).
+4. **Situation**: a cue class not yet used for this target (see the asked-before stems). The last attempts show where the reasoning broke: make the problem turn on it. They are past evidence; what the learner does now decides.
 5. **Commit and check**: solve the problem yourself before posing it, then try to break it. A problem solvable by a route that skips the target is unsound: fix it or discard it. Never require anything beyond the learner's cards (the targets list gives their full content).
 
 The statement never announces its target.

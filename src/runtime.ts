@@ -14,6 +14,8 @@ export interface Runtime {
   broker: QuestionBroker
   prompt: (phase: Phase) => string
   now: () => Date
+  /** Decides the order of quiz options (0 ≤ n < 1). Defaults to Math.random; tests fix it. */
+  random?: () => number
   events: {
     planUpdated(data: { sessionID: string; topic: string }): void
     cardsChanged(data: { sessionID?: string; added: string[]; updated: string[] }): void

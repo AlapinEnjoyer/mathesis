@@ -1,7 +1,7 @@
 import { Refusal, type Runtime } from "../runtime.ts"
 import { rate } from "../srs/fsrs.ts"
 import { mutateSession, type SessionState } from "../state.ts"
-import { appendLog, readLog, type ReviewEntry } from "../store/log.ts"
+import { appendLog, learnerWords, readLog, type LogEntry, type ReviewEntry } from "../store/log.ts"
 import type { Idea } from "../store/vault.ts"
 import { cardDetail, dueText } from "./cards.ts"
 import { findAnswer, useAnswer } from "./teach.ts"
@@ -43,11 +43,8 @@ export function rankTargets(ideas: readonly Idea[], now: Date, recent: ReadonlyS
 }
 
 /** This session's concluded practice problems, oldest first. */
-async function sessionPractice(rt: Runtime, sessionID: string): Promise<ReviewEntry[]> {
-  return (await readLog(rt.vault.logPath)).entries.filter(
-    (e): e is ReviewEntry => e.mode === "practice" && e.sessionID === sessionID,
-  )
-}
+const sessionPractice = (entries: readonly LogEntry[], sessionID: string): ReviewEntry[] =>
+  entries.filter((e): e is ReviewEntry => e.mode === "practice" && e.sessionID === sessionID)
 
 const outcome = (e: ReviewEntry) =>
   `${e.type ?? "?"} ${e.correct === true ? "solved" : e.correct === "partial" ? "partly" : "missed"}${e.hints && e.hints !== "none" ? ` (hint ${e.hints})` : ""}`
@@ -72,8 +69,9 @@ export const practiceTools: ToolSpec[] = [
         const listed = new Set(topic?.ideas ?? [])
         pool = ideas.filter((idea) => idea.topic === state.topic || listed.has(idea.id))
       }
-      const history = await sessionPractice(rt, call.sessionID)
-      const recentAll = (await readLog(rt.vault.logPath)).entries.filter((e) => e.mode === "practice" && Date.parse(e.ts) > now.getTime() - DAY)
+      const { entries } = await readLog(rt.vault.logPath)
+      const history = sessionPractice(entries, call.sessionID)
+      const recentAll = entries.filter((e) => e.mode === "practice" && Date.parse(e.ts) > now.getTime() - DAY)
       const count = Math.min(20, Math.max(1, Number.isInteger(input.count) ? Number(input.count) : 6))
       const ranked = rankTargets(pool, now, new Set(recentAll.map((e) => e.ideaId))).slice(0, count)
       if (ranked.length === 0) {
@@ -98,7 +96,7 @@ export const practiceTools: ToolSpec[] = [
           `## \`${idea.id}\` (${idea.kind}${idea.kind === "misconception" ? ", use discrimination" : ""}, stability ${idea.srs?.stability ?? 0} d, ${dueText(idea, now)})`,
           `This session: ${past.length ? past.map(outcome).join("; ") : "not practised yet"}`,
           "",
-          ...(await cardDetail(rt, idea, { askedBefore: 3 })),
+          ...(await cardDetail(rt, idea, entries, { askedBefore: 3, attempts: 2 })),
           "",
         )
       }
@@ -159,6 +157,7 @@ export const practiceTools: ToolSpec[] = [
           correct,
           ...(record.confidence !== undefined ? { confidence: record.confidence } : {}),
           ...(record.status === "dont_know" ? { dontKnow: true } : {}),
+          ...learnerWords(record),
           rating: grade,
           hints,
           ...(correct !== true && miss ? { miss } : {}),
@@ -171,7 +170,7 @@ export const practiceTools: ToolSpec[] = [
       await rt.vault.addAskedBefore(ideaId, record.prompt).catch(() => {})
       const state: SessionState = await mutateSession(rt.store, call.sessionID, (current) => ({ done: [...(current.done ?? []), ideaId] }), now)
 
-      const problems = (await sessionPractice(rt, call.sessionID)).filter((e) => e.ideaId === ideaId)
+      const problems = sessionPractice((await readLog(rt.vault.logPath)).entries, call.sessionID).filter((e) => e.ideaId === ideaId)
       const twoMisses = problems.length >= 2 && problems.slice(-2).every((e) => e.correct !== true)
       const advice =
         correct === true && hints === "none"
