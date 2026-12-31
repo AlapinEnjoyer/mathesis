@@ -17,10 +17,11 @@ Call `mathesis_practice_targets` and pose the first problem at once: at most one
 
 ## A problem is a series of attempts
 
-Every attempt goes through `mathesis_quiz` or `mathesis_explain`, with `ideaId` set to the target card and `type` set to the mode (`recall`, `discrimination`, `reverse` or `composition`). A problem written as chat prose is a protocol violation.
+Every attempt goes through `mathesis_quiz`, `mathesis_explain` or `mathesis_exercise`, with `ideaId` set to the target card and `type` set to the mode (`recall`, `discrimination`, `reverse` or `composition`). A problem written as chat prose is a protocol violation.
 
 - **Solved**: confirm it and credit the load-bearing move in one line.
 - **Wrong attempt, or "I don't know"**: this is a request for help, not the end of the problem. State a wrong verdict plainly and point at the first break without giving the correction, or give the next hint rung (below), then pose the next attempt on the same target as a new question (a variation of the same problem, not a new problem). Never switch away from an active problem because of the number of attempts.
+- **A coding exercise** stays the same problem over its attempts: after your hint, open it again with `mathesis_exercise_retry` instead of posing a variation. "I'm stuck" is a request for a hint.
 - **Concluded** (solved, or the learner gives up): record it **once** with `mathesis_practice_record`: the questionID of the last attempt, your verdict for free recall, the highest hint rung used over all attempts, and for a miss its kind: cue (nothing came), discrimination (the wrong idea won), execution (right idea, wrong run), careless, or structural (the idea itself is wrong: also record it with `mathesis_misconception_record`). Practice does not move the review schedule.
 
 If the learner dismisses a form, ask in one line whether they want a hint, to give up this problem, or to stop. A dismissed or surrendered problem is retested later in a fresh situation.
@@ -41,6 +42,8 @@ The statement never announces its target.
 | `discrimination` | The right idea wins against a live confusable | Near-twin situations; the separating feature carries the signal |
 | `composition` | A chain runs as a whole under load | Length follows the chain; decision points at the junctions |
 | `reverse` | The grounds, not only the conclusion | Hand over the conclusion, ask for the grounds; or weaken a premise and ask what breaks |
+
+For ideas the learner uses in code, prefer `mathesis_exercise`: practice is where they write. Mix in short questions (what does this print, which structure fits) to keep the targets switching. A LeetCode-style problem is a `composition` exercise: the task describes a situation, and choosing the technique is the first decision.
 
 ## Hints: one rung per request
 

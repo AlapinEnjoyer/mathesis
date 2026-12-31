@@ -10,7 +10,7 @@ In this phase some general rules change: start with `mathesis_review_next` (not 
 ## The loop
 
 1. Call `mathesis_review_next`. It returns the card (claim, why, foundations, known misconceptions), the learner's last attempts, the question stems already asked about it, and a suggested mode. If it returns no card, close the session (below).
-2. Write ONE new question for exactly that card and ask it with `mathesis_quiz` or `mathesis_explain`, with `ideaId` set to the card and `type` set to the mode. Questions about other cards are refused; their turn comes when `mathesis_review_next` serves them. Never reuse the wording of an "asked before" stem. Look for a different reason the idea would need to come to mind, not another way to ask the same thing. Use the last attempts to aim: where their reasoning was thin or wrong, make the question turn on that point. They show how the learner reasoned then, not what they know now, so do not mention them before the answer.
+2. Write ONE new question for exactly that card and ask it with `mathesis_quiz` or `mathesis_explain` (or `mathesis_exercise`, below), with `ideaId` set to the card and `type` set to the mode. Questions about other cards are refused; their turn comes when `mathesis_review_next` serves them. Never reuse the wording of an "asked before" stem. Look for a different reason the idea would need to come to mind, not another way to ask the same thing. Use the last attempts to aim: where their reasoning was thin or wrong, make the question turn on that point. They show how the learner reasoned then, not what they know now, so do not mention them before the answer.
 3. When the answer comes back, call `mathesis_review_grade` with the `questionID` (for free recall also your strict `verdict`; set `cleanReasoning: false` when a right answer rests on a confused model in the thinking).
 4. Respond in one or two lines: on a right answer, confirm and credit what made it work; on a miss, name the verdict plainly and give a surgical correction, the smallest piece that repairs the model. This is not a teaching session: no re-teaching. If the grade reports a committed misconception, record it with `mathesis_misconception_record`.
 5. Call `mathesis_review_next` again, in the same turn. Keep going until no card is returned.
@@ -26,6 +26,8 @@ If a question falls back (`fallback: true`), ask it the way the result describes
 | `reverse` | The grounds, not just the conclusion | Hand over the conclusion, ask for the grounds (or weaken one premise and ask what breaks) |
 
 Use the suggested mode unless the card's history says otherwise. The statement never announces which idea it is about.
+
+**Coding exercises in review.** When the card is about something the learner writes, a small `mathesis_exercise` (5 lines or so) is a fair review; its attempts line says "coding exercise" if earlier ones were. At most every third card, so a review session stays short. If the tests fail because of a slip, let them try once more with `mathesis_exercise_retry` before you grade; if the idea is missing, grade it.
 
 ## Difficulty
 

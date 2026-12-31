@@ -17,7 +17,7 @@ export function lastAttempts(entries: readonly LogEntry[], ideaId: string, count
     .map((entry) => {
       const verdict = entry.dontKnow ? "I don't know" : entry.correct === true ? "right" : entry.correct === "partial" ? "partly right" : "wrong"
       const hints = entry.hints && entry.hints !== "none" ? `, hint ${entry.hints}` : ""
-      const parts = [`- ${localDay(entry.ts)}, ${entry.type ?? entry.mode}: ${verdict}${entry.confidence !== undefined ? `, ${entry.confidence}% sure` : ""}${hints}.`]
+      const parts = [`- ${localDay(entry.ts)}, ${entry.type ?? entry.mode}: ${verdict}${entry.confidence !== undefined ? `, ${entry.confidence}% sure` : ""}${hints}${entry.exercise ? `, coding exercise, try ${entry.attempt ?? 1}` : ""}.`]
       const stem = clip(entry.questionStem, 160)
       const answer = clip(entry.answer, 300)
       const thinking = clip(entry.thinking, 300)

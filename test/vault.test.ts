@@ -313,6 +313,10 @@ describe("forgetTopic", () => {
     const line = (ideaId: string) => JSON.stringify({ ts: now.toISOString(), ideaId, mode: "review", scheduled: true, correct: true, rating: "good" })
     await writeFile(vault.logPath, `${line("bucket")}\n${line("bst")}\nnot json\n${line("probe")}\n`)
 
+    const exercise = await vault.createExercise({ title: "Two sum", topic: "hash", note: "# Two sum", files: { "solution.py": "x" } }, now)
+    const other = await vault.createExercise({ title: "Two sum", topic: "trees", note: "# Two sum", files: { "solution.py": "y" } }, now)
+    expect(other).toBe(`${exercise}-2`)
+
     const result = await vault.forgetTopic("hash", now)
     expect(result).toMatchObject({ cards: 2, sessions: 1, reviews: 2 })
     const trash = result!.trash
@@ -320,6 +324,8 @@ describe("forgetTopic", () => {
     expect((await readdir(join(trash, "ideas"))).sort()).toEqual(["bucket.md", "probe.md"])
     expect(await readdir(join(trash, "topics"))).toEqual(["hash.md"])
     expect(await readdir(join(trash, "sessions"))).toEqual(["2026-10-30-hash-learn.md"])
+    expect(await readFile(join(trash, "exercises", exercise, "solution.py"), "utf8")).toBe("x")
+    expect(await readdir(vault.exercisesDir)).toEqual([other])
     expect(await readFile(join(trash, "log", "reviews.jsonl"), "utf8")).toBe(`${line("bucket")}\n${line("probe")}\n`)
 
     // Everything of the other topic stays, including its card that builds on a forgotten one.

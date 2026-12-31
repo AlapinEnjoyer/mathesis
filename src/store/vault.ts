@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto"
 import { access, chmod, mkdir, readdir, readFile, realpath, rename, rm, stat, writeFile } from "node:fs/promises"
 import { basename, dirname, join } from "node:path"
+import { writeFiles } from "../exercises.ts"
 import { readSrs, type Srs } from "../srs/fsrs.ts"
 import {
   getData,
@@ -17,6 +18,8 @@ import {
 
 export const SLUG = /^[a-z0-9]+(?:-[a-z0-9]+)*$/
 export const ASKED_BEFORE_LIMIT = 10
+/** The statement of a coding exercise, next to its code. */
+export const EXERCISE_NOTE = "exercise.md"
 
 /** A learner's goal for a title: its first line, cut to `max` characters. The full text stays in the topic note. */
 export function shortGoal(text: string, max = 60): string {
@@ -186,6 +189,9 @@ export class Vault {
   get sessionsDir() {
     return join(this.root, "sessions")
   }
+  get exercisesDir() {
+    return join(this.root, "exercises")
+  }
   get logPath() {
     return join(this.root, "log", "reviews.jsonl")
   }
@@ -206,6 +212,34 @@ export class Vault {
         mkdir(dir, { recursive: true }),
       ),
     )
+  }
+
+  exercisePath(id: string) {
+    assertSlug(id, "exercise id")
+    return join(this.exercisesDir, id)
+  }
+
+  /** Makes a folder for a coding exercise (`<date>-<title>`, numbered when taken) and writes its files and note. */
+  async createExercise(exercise: { title: string; topic?: string; note: string; files: Readonly<Record<string, string>> }, now: Date): Promise<string> {
+    const base = `${today(now)}-${slugify(exercise.title, 50)}`
+    await mkdir(this.exercisesDir, { recursive: true })
+    for (let n = 1; ; n++) {
+      const id = n === 1 ? base : `${base}-${n}`
+      const dir = this.exercisePath(id)
+      try {
+        await mkdir(dir)
+      } catch (error) {
+        if ((error as NodeJS.ErrnoException).code === "EEXIST") continue
+        throw error
+      }
+      await writeFiles(dir, exercise.files)
+      const note = newNote()
+      setField(note, "topic", exercise.topic)
+      setField(note, "created", today(now))
+      note.body = `${exercise.note.trim()}\n`
+      await this.writeNote(join(dir, EXERCISE_NOTE), note)
+      return id
+    }
   }
 
   async hasIdea(id: string): Promise<boolean> {
@@ -471,8 +505,8 @@ export class Vault {
   }
 
   /**
-   * Forgets a topic: its note, its own cards (`topic:` this one), its session notes and their lines in the review log
-   * move to `.trash/<time>-<topic>/` in the same layout, so moving them back restores it. Cards of other topics that
+   * Forgets a topic: its note, its own cards (`topic:` this one), its session notes, its coding exercises and its
+   * lines in the review log move to `.trash/<time>-<topic>/` in the same layout, so moving them back restores it. Cards of other topics that
    * build on a forgotten card keep their `requires`; their links to it stop resolving.
    */
   async forgetTopic(id: string, now: Date): Promise<{ trash: string; cards: number; sessions: number; reviews: number } | undefined> {
@@ -497,6 +531,11 @@ export class Vault {
         await move(path, "sessions")
         sessions++
       }
+    }
+
+    for (const name of (await readdir(this.exercisesDir).catch(() => [] as string[])).filter(isSlug)) {
+      const note = await this.readNote(join(this.exercisePath(name), EXERCISE_NOTE)).catch(() => undefined)
+      if (note && getData(note).topic === id) await move(this.exercisePath(name), "exercises")
     }
 
     const forgotten = new Set(cards)

@@ -59,10 +59,11 @@ export class QuestionBroker {
     return this.entries.has(questionID)
   }
 
-  ask(sessionID: string, question: OpenQuestion, signal: AbortSignal): Promise<AskOutcome> {
+  /** `exerciseDir`: for a coding exercise, the folder the form points the learner to. */
+  ask(sessionID: string, question: OpenQuestion, signal: AbortSignal, exerciseDir?: string): Promise<AskOutcome> {
     if (signal.aborted) return Promise.resolve({ kind: "aborted", cause: "signal" })
     if (this.entries.has(question.questionID)) throw new Error(`Question ${question.questionID} is already open`)
-    const form = buildForm(question)
+    const form = buildForm(question, exerciseDir)
     return new Promise<AskOutcome>((resolve) => {
       let timer: ReturnType<typeof setTimeout> | undefined
       const onAbort = () => entry.finish({ kind: "aborted", cause: "signal" }, "aborted")

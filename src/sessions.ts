@@ -19,13 +19,15 @@ export function configDir() {
 export const agentFilePath = () => join(configDir(), "agents", `${AGENT_NAME}.md`)
 
 /**
- * Mathesis edits no files with file tools (its own tools write the vault) and runs no shell commands. Applied to the
- * agent and to every session it starts. Reading the learner's files stays allowed.
+ * Mathesis edits no files with file tools (its own tools write the vault) and runs no shell commands. Since opencode
+ * 2.7.0 a script can also call the opencode API, where it could start a session without these rules, so that is denied
+ * too. Applied to the agent and to every session it starts. Reading the learner's files stays allowed.
  */
 export function permissions(_vault: string) {
   return [
     { action: "edit", resource: "*", effect: "deny" as const },
     { action: "shell", resource: "*", effect: "deny" as const },
+    { action: "opencode_api", resource: "*", effect: "deny" as const },
   ]
 }
 
@@ -49,7 +51,7 @@ When this session has no Mathesis topic yet:
 - If they want to continue earlier work, call \`mathesis_topic_list\` and let them pick.
 - For spaced review or practice, tell them to run \`/recall\` or \`/practice\` (they start their own session).
 
-Graded questions always go through \`mathesis_quiz\` or \`mathesis_explain\`, one at a time. Never edit vault files
+Graded questions always go through \`mathesis_quiz\`, \`mathesis_explain\` or \`mathesis_exercise\`, one at a time. Never edit vault files
 with file tools; the Mathesis tools keep them consistent.
 `
 }

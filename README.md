@@ -10,6 +10,7 @@ edge of what you already understand, and then keeps it in your memory with space
 4. **Spaced review** schedules every idea you demonstrated with [FSRS](https://github.com/open-spaced-repetition/ts-fsrs),
    and asks a newly written question each time.
 5. **Practice** gives interleaved problems where you must bring the right idea to mind yourself.
+6. **Coding exercises** (Python and Rust) let you prove an idea by writing code in your own editor, checked by tests.
 
 Everything you learn is plain Markdown in a folder (default `~/mathesis`) that you can read and edit in any editor.
 
@@ -21,7 +22,7 @@ Everything you learn is plain Markdown in a folder (default `~/mathesis`) that y
 
 ## Requirements
 
-- opencode 2.6.3 or a later 2.x release (the v2 plugin API), with the terminal UI.
+- opencode 2.6.6 or a later 2.x release (the v2 plugin API), with the terminal UI.
 - Bun, which opencode uses to load plugins.
 
 ## Install
@@ -47,7 +48,8 @@ With options. opencode passes options to each part from its own config file: the
       "package": "opencode-mathesis",
       "options": {
         "vault": "~/mathesis",
-        "reviewCap": 20
+        "reviewCap": 20,
+        "exercises": true // false: no coding exercises, no code is run
       }
     }
   ]
@@ -71,7 +73,7 @@ the TUI part into `dist/`), then put the absolute path of the checkout in `plugi
 | Command | What it does |
 |---|---|
 | `/mathesis-setup` | Run once (the first `/learn`, `/recall` or `/practice` offers it). Writes the `mathesis` agent (`~/.config/opencode/agents/mathesis.md`) and the vault folders. |
-| `/mathesis-forget [topic]` | Forgets a topic: its note, its cards, its session notes and their review history move to `.trash/` in the vault (after you confirm). Move the files back to restore it. In Desktop, the Overview's topic list has the same button. |
+| `/mathesis-forget [topic]` | Forgets a topic: its note, its cards, its session notes, its coding exercises and their review history move to `.trash/` in the vault (after you confirm). Move the files back to restore it. In Desktop, the Overview's topic list has the same button. |
 | `/learn <goal>` | Starts a new session, `Mathesis: <goal>`, in the probe phase. `/learn` alone lets you continue a topic. |
 | `/recall [topic]` | Spaced review of the cards due today, interleaved across topics (at most 20 per session). |
 | `/practice [topic]` | Interleaved practice problems built from the cards you hold, weakest first. |
@@ -84,6 +86,25 @@ Questions appear as forms in the chat. You give your answer (or "I don't know"),
 thinking. Every idea you demonstrate in a check becomes a card in your vault. The footer shows how many cards are due,
 and once a day you get a notification when cards are due and the terminal is in the background (`notify: false` turns
 it off).
+
+### Coding exercises
+
+When you learn a programming language or practise algorithms (LeetCode-style problems), Mathesis can give you a coding
+exercise while teaching, in `/recall` and in `/practice`. You can also just ask for one.
+
+1. It writes a folder in your vault, `exercises/<date>-<name>/`, with a starter file, the tests and the task. The form
+   shows the path and the command to run the tests.
+2. You write the code in your own editor and run the tests yourself as often as you like.
+3. In the form, choose **My file is saved: run the tests**, or **I'm stuck** for a hint. Your code, the test output and
+   your thinking go to the tutor, who reads the code and not only the result. After a failed try you go on with the same
+   file.
+
+Solved on the first try counts like any right answer; solved after a failed try or a hint counts as a harder recall, so
+the card comes back sooner. Before you see an exercise, Mathesis checks that the tutor's own solution passes the tests
+and that the starter code does not.
+
+You need `python3` or `cargo` installed; Mathesis installs nothing. Exercises use the standard library only. See
+[Privacy and permissions](#privacy-and-permissions) for how the code is run.
 
 ### Models
 
@@ -119,6 +140,7 @@ takes the rest. This uses opencode's experimental GUI plugin API, which can chan
 ~/mathesis/
   ideas/<id>.md                        one idea = one card
   topics/<id>.md                       goal, probe assessment, plan, links to the ideas
+  exercises/<date>-<name>/             coding exercises: your code, the tests and the task
   sessions/<date>-<topic>-<kind>.md    every question with your answer, confidence and thinking
   log/reviews.jsonl                    every review with your answer, so the schedule can be rebuilt
 ```
@@ -175,8 +197,17 @@ the Claim or Why you wrote. Setting a card's `due` to a past date makes it due.
 
 ## Privacy and permissions
 
-Mathesis sessions may read files (for example your own notes), but they cannot edit files or run shell commands:
-Mathesis writes the vault through its own tools. Nothing leaves your machine except the conversation with the model
+Mathesis sessions may read files (for example your own notes), but they cannot edit files, run shell commands or
+call the opencode API: Mathesis writes the vault through its own tools.
+
+**Coding exercises run code on your machine**: your solution, and tests and a sample solution written by the model. The
+sample solution runs before you see the exercise. Each run gets a temporary folder, a time limit (20 s for Python, 60 s
+for Rust) and none of opencode's environment variables such as API keys. On macOS it also runs in a sandbox
+(`sandbox-exec`) without network and without writing outside that folder; it can still read your files. On other
+systems, or when that sandbox is not available, it runs as a normal program with your permissions. This limits
+accidents; it is not a security boundary. Set `"exercises": false` to turn it off.
+
+Nothing leaves your machine except the conversation with the model
 provider you use in opencode.
 
 ## Development

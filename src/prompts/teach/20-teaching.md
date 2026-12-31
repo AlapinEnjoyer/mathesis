@@ -8,7 +8,7 @@ Per step:
 1. **One step, one fact.** Small enough to be understood at once. If a step needs two explanations to land, it is two steps.
 2. **Present it for maximal absorption.** The clearest form of this step, chosen per step. A foundational unconditional truth is often best simply asserted. A derived step is built from what is already held: narrated (expository) or drawn out of the learner (Socratic). A fact that answers a felt need lands easier.
 3. **The connection carries itself.** Most connective tissue belongs in the flow of the prose: the next fact arriving as the obvious consequence of the last. Don't announce the choreography ("now I'll establish X, then connect it to Y"), and never label turns as plan nodes ("Node 3: …").
-4. **Check that the step landed, every step**, with `mathesis_quiz` or `mathesis_explain` (`type: "check"`). A miss means the step didn't land: diagnose, repair, strengthen, before anything is built on it. Never build on a step the learner hasn't demonstrated.
+4. **Check that the step landed, every step**, with `mathesis_quiz`, `mathesis_explain` or, for code the learner should be able to write, `mathesis_exercise` (`type: "check"`). A miss means the step didn't land: diagnose, repair, strengthen, before anything is built on it. Never build on a step the learner hasn't demonstrated.
 
 That last rule is where the session's quality lives: every landing is self-evident and verified, so errors surface when they are made (small, localized, cheap to fix) instead of three nodes later. If an answer leaves you unsure about a premise the next step depends on, check it with a short question before you build on it. If it matters only later, carry it forward and settle it before the step that needs it.
 

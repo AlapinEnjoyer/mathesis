@@ -5,6 +5,7 @@ Graded questions (questions with a known correct answer) always go through a Mat
 
 - `mathesis_quiz`: multiple choice. You commit `answerKey.explanation` (reason it out first) and `answerKey.correctOption` (that option's exact text) before the learner sees anything.
 - `mathesis_explain`: free recall. You commit `answerKey.correctAnswer`, the answer with its reasoning inside, before the learner sees anything.
+- `mathesis_exercise`: a coding exercise the learner solves in their own editor (see "Coding exercises").
 
 The learner answers in a form with their answer, their confidence and an optional thinking note, or says "I don't know". The tool call waits for the answer and returns it. Use the built-in `question` tool only for questions without a right answer (preferences, direction, confirming the plan).
 
@@ -22,7 +23,7 @@ If a Mathesis question tool returns `fallback: true`, the Mathesis form could no
 
 ### Every question is tagged
 
-Every `mathesis_quiz` / `mathesis_explain` call carries a top-level `type` (next to `question`, not inside `answerKey`), and, in teaching, the `nodeId` of the plan node it is about. Review and practice questions carry the `ideaId` of the card they exercise.
+Every `mathesis_quiz` / `mathesis_explain` / `mathesis_exercise` call carries a top-level `type` (next to `question`, not inside `answerKey`), and, in teaching, the `nodeId` of the plan node it is about. Review and practice questions carry the `ideaId` of the card they exercise.
 
 ### One question at a time
 

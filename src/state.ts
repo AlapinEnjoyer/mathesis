@@ -1,19 +1,32 @@
 import type { Plugin } from "@opencode/plugin"
+import type { ExerciseCode, TestRun } from "./exercises.ts"
 import { canTransition, isPhase, type Phase } from "./phases.ts"
 import type { QuestionType } from "./store/log.ts"
 
 /** The plugin's durable storage (`ctx.storage`), or a stand-in with the same shape. */
 export type KeyValue = Pick<Plugin.Context["storage"], "get" | "set" | "remove" | "scan">
 
+/** Multiple choice, free recall, or a coding exercise that the learner solves in their own editor. */
+export type QuestionKind = "quiz" | "explain" | "code"
+
+/** A coding exercise: its files are in the vault (`exercises/<id>/`), its tests are kept here. */
+export type Exercise = ExerciseCode & {
+  id: string
+  title: string
+  /** 1 for the first try; grows each time the exercise came back unsolved. */
+  attempt: number
+}
+
 export type OpenQuestion = {
   questionID: string
-  kind: "quiz" | "explain"
+  kind: QuestionKind
   type: QuestionType
   prompt: string
   nodeId?: string
   ideaId?: string
   options?: string[]
-  /** Committed before the learner sees the question: the correct option index (quiz) or answer (explain). */
+  exercise?: Exercise
+  /** Committed before the learner sees the question: the correct option index (quiz) or answer (explain, code). */
   correctIndex?: number
   correctAnswer?: string
   explanation?: string
@@ -27,18 +40,21 @@ export type OpenQuestion = {
 /** A question the learner answered in this session. Tools that grade or create cards check against these. */
 export type AnswerRecord = {
   questionID: string
-  kind: "quiz" | "explain"
+  kind: QuestionKind
   type: QuestionType
   prompt: string
   nodeId?: string
   ideaId?: string
   status: "answered" | "dont_know"
-  /** Multiple choice: graded mechanically. Free recall: undefined until the agent grades it. */
+  /** Multiple choice and code (its tests): graded mechanically. Free recall: undefined until the agent grades it. */
   correct?: boolean
   choice?: number
   /** Multiple choice: the text of the chosen option. */
   chosen?: string
+  /** Free recall: the answer. Code: the submitted file, shortened. */
   text?: string
+  /** Code: which exercise, which try, and how the tests ended. */
+  exercise?: { id: string; attempt: number; tests?: TestRun["status"] }
   confidence?: number
   thinking?: string
   answeredAt: string
@@ -58,6 +74,8 @@ export type SessionState = {
   topic?: string
   currentNode?: string
   openQuestion?: OpenQuestion
+  /** The last coding exercise while it is unsolved, so mathesis_exercise_retry can open it again. */
+  exercise?: OpenQuestion
   /** Recent answers, newest last (at most ANSWERS_KEPT). */
   answers?: AnswerRecord[]
   /** Ideas already reviewed or practised in this session. */

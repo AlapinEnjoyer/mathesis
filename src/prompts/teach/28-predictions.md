@@ -19,6 +19,7 @@ Asked AFTER the step's teaching is complete. Its job is one question: did the id
 - **Answerable by reasoning from the session.** Never require anything the learner couldn't have gotten from the lesson. A check they have no route to is a coin flip.
 - **Never just reciting your words back.** Asking them to repeat the sentence just above is copywork, not evidence.
 - **Prefer problems that apply the knowledge**: to a new case, to predict something, extended somewhere it hasn't been. An honest recall check is the fallback, not the habit.
+- **When the step is about writing code, let them write it**: `mathesis_exercise` with `type: "check"`. Not for every step: where a short question shows the same, ask the question.
 - **Make confusion nameable.** In multiple choice each wrong option is the answer under a specific wrong model; in free recall the learner's own words reveal it.
 - **The answer is signal, not verdict.** A lucky right answer is nothing; a wrong answer on an honest check is valuable, because confusion caught early is cheap to fix.
 

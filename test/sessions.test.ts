@@ -55,10 +55,11 @@ describe("setup", () => {
     expect(await readFile(agentFilePath(), "utf8")).toContain("<!-- mathesis-agent v1 -->")
   })
 
-  test("permissions deny edits and shell", () => {
+  test("permissions deny edits, shell and the opencode API", () => {
     expect(permissions("/v")).toEqual([
       { action: "edit", resource: "*", effect: "deny" },
       { action: "shell", resource: "*", effect: "deny" },
+      { action: "opencode_api", resource: "*", effect: "deny" },
     ])
   })
 })

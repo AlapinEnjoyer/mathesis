@@ -1,5 +1,6 @@
 import type { QuestionBroker } from "./broker.ts"
 import type { Config } from "./config.ts"
+import type { RunTests } from "./exercises.ts"
 import type { Phase } from "./phases.ts"
 import { readPlan, type Plan } from "./plan.ts"
 import { isDue, parseDate } from "./srs/fsrs.ts"
@@ -16,6 +17,8 @@ export interface Runtime {
   now: () => Date
   /** Decides the order of quiz options (0 ≤ n < 1). Defaults to Math.random; tests fix it. */
   random?: () => number
+  /** Runs an exercise's tests. Defaults to `runTests`; tests can replace it. */
+  runTests?: RunTests
   events: {
     planUpdated(data: { sessionID: string; topic: string }): void
     cardsChanged(data: { sessionID?: string; added: string[]; updated: string[] }): void
