@@ -62,8 +62,25 @@ export async function useAnswer(
 export function findAnswer(state: SessionState | undefined, questionID: string | undefined): AnswerRecord {
   const record = questionID ? state?.answers?.find((a) => a.questionID === questionID) : undefined
   if (!record) throw new Refusal(`no answered question \`${questionID}\` in this session. Pass the questionID from the question's result.`)
+  // An earlier try of a coding exercise is history once the learner submitted again.
+  const last = record.exercise && state!.answers!.findLast((a) => a.exercise?.id === record.exercise!.id)
+  if (last && last !== record) throw new Refusal(`that was an earlier try of the exercise; use the last one (questionID ${last.questionID}).`)
   if (record.usedBy) throw new Refusal(`question \`${questionID}\` was already used (${record.usedBy}).`)
   return record
+}
+
+/**
+ * The outcome of an answer. Multiple choice and tests are graded mechanically; free recall needs the agent's verdict.
+ * For code the agent has read, a verdict may only lower what the tests say. `retries: "partial"`: solved, but not on
+ * the first try, is not a clean retrieval.
+ */
+export function outcomeOf(record: AnswerRecord, input: Record<string, unknown>, options: { retries?: "partial" } = {}): boolean | "partial" {
+  if (record.status === "dont_know") return false
+  if (record.kind === "quiz") return record.correct === true
+  if (record.kind === "code" && record.correct !== true) return false
+  const verdict = oneOf(input, "verdict", ["correct", "partial", "wrong"] as const, record.kind === "code" ? "correct" : undefined)
+  if (verdict !== "correct") return verdict === "partial" ? "partial" : false
+  return record.kind === "code" && options.retries && record.exercise!.attempt > 1 ? "partial" : true
 }
 
 export const teachTools: ToolSpec[] = [
@@ -154,7 +171,7 @@ export const teachTools: ToolSpec[] = [
   {
     name: "idea_upsert",
     description:
-      "Create the card for an idea the learner just demonstrated with a passed check (or record another review of the node's existing card). Only call it after a `check` question whose answer was correct (multiple choice) or that you graded correct or partial (free recall). The check counts as a review; the tool schedules the next one. An existing card keeps its text (the learner may have edited it).",
+      "Create the card for an idea the learner just demonstrated with a passed check (or record another review of the node's existing card). Only call it after a `check` question whose answer was correct (multiple choice), whose tests passed (coding exercise) or that you graded correct or partial (free recall). The check counts as a review; the tool schedules the next one. An existing card keeps its text (the learner may have edited it).",
     input: schema.object(
       {
         questionID: schema.str("The passed check's questionID."),
@@ -164,7 +181,7 @@ export const teachTools: ToolSpec[] = [
         requires: schema.list("Ids of the cards this idea builds on."),
         diagram: schema.str("Optional: a small mermaid diagram of the idea (graph LR/TD, sequenceDiagram, stateDiagram-v2), without the code fence. Goes into the card's Picture section."),
         kind: schema.enum(["proposition", "chain"], "proposition (one fact) or chain (a reasoning chain). Default proposition."),
-        verdict: schema.enum(["correct", "partial"], "Free-recall checks: your strict grading of the answer. Required for them."),
+        verdict: schema.enum(["correct", "partial"], "Free-recall checks: your strict grading of the answer (required). Coding exercises: `partial` when the passing code only half shows the idea."),
         cleanReasoning: { type: "boolean", description: "false when the answer was right but the thinking showed a confused model (caps the rating at Good)." },
       },
       ["questionID", "claim", "why"],
@@ -189,11 +206,16 @@ export const teachTools: ToolSpec[] = [
           if (record.status !== "answered") throw new Refusal("the learner did not know the answer; repair the step and check again.")
           if (record.kind === "quiz") {
             if (record.correct !== true) throw new Refusal("that check was answered wrong; repair the step and check again.")
-          } else correct = oneOf(input, "verdict", ["correct", "partial"] as const) === "partial" ? "partial" : true
+          } else {
+            if (record.kind === "code" && record.correct !== true) throw new Refusal("the tests of that exercise did not pass; repair the step and open it again with mathesis_exercise_retry.")
+            const outcome = outcomeOf(record, input, { retries: "partial" })
+            if (!outcome) throw new Refusal("a wrong answer creates no card; repair the step and check again.")
+            correct = outcome
+          }
           id = requested ?? record.nodeId ?? ""
           if (!id) throw new Refusal("give a card `id` (lowercase slug), or ask checks with a nodeId.")
           // Keep the agent's verdict on the answer, so later tools see it (e.g. misconception evidence).
-          return record.kind === "explain" ? { correct: correct === true } : undefined
+          return record.kind === "quiz" ? undefined : { correct: correct === true }
         },
       )
       try {

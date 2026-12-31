@@ -4,7 +4,7 @@ import { mutateSession, type SessionState } from "../state.ts"
 import { appendLog, learnerWords, readLog, type LogEntry, type ReviewEntry } from "../store/log.ts"
 import type { Idea } from "../store/vault.ts"
 import { cardDetail, dueText } from "./cards.ts"
-import { findAnswer, useAnswer } from "./teach.ts"
+import { findAnswer, outcomeOf, useAnswer } from "./teach.ts"
 import { oneOf, schema, text, type ToolSpec } from "./define.ts"
 import { refuseWhileOpen } from "./topics.ts"
 
@@ -110,7 +110,7 @@ export const practiceTools: ToolSpec[] = [
     input: schema.object(
       {
         questionID: schema.str("The questionID of the problem's last attempt."),
-        verdict: schema.enum(["correct", "partial", "wrong"], "Free recall: your strict grading of the last attempt. Ignored for multiple choice."),
+        verdict: schema.enum(["correct", "partial", "wrong"], "Free recall: your strict grading of the last attempt. Coding exercises: only to grade passing code lower than its tests did. Ignored for multiple choice."),
         hints: schema.enum(HINTS, "The highest hint rung used over all attempts: none, or R0 (attention) … R5 (worked step)."),
         miss: schema.enum(MISS_TYPES, "If the problem was not solved: cue (nothing came), discrimination (wrong idea won), execution, careless, or structural (a misconception)."),
       },
@@ -133,13 +133,8 @@ export const practiceTools: ToolSpec[] = [
         questionID,
         (record) => `practice_record:${record.ideaId}`,
         (record) => {
-          if (record.status === "dont_know") correct = false
-          else if (record.kind === "quiz") correct = record.correct === true
-          else {
-            const verdict = oneOf(input, "verdict", ["correct", "partial", "wrong"] as const)
-            correct = verdict === "correct" ? true : verdict === "partial" ? "partial" : false
-            return { correct: verdict === "correct" }
-          }
+          correct = outcomeOf(record, input)
+          return { correct: correct === true }
         },
       )
       const ideaId = record.ideaId!

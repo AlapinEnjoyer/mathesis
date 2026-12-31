@@ -35,6 +35,16 @@ export default Plugin.define({
       return route.type === "session" && route.sessionID === sessionID
     }
 
+    /**
+     * Opens the panel but leaves the keyboard with the chat. The host focuses a panel it opens, and a question form that
+     * appears next would then get no keys until the learner clicks it.
+     */
+    function showPanel() {
+      if (!context.ui.panel.open(PANEL)) return
+      // Once the panel is mounted: the host's own "Focus session pane" command.
+      setTimeout(() => context.keymap.dispatch("pane.focus.left"), 50)
+    }
+
     async function showForm(sessionID: string, form: FormSpec, location?: Location) {
       formLocations.set(form.id, location)
       try {
@@ -96,7 +106,7 @@ export default Plugin.define({
           // The learner has to see the plan to confirm it, and in the chat the tool call is only raw text: open the panel
           // whenever the plan is set or changed in the session they are looking at.
           const { sessionID } = event.data as { sessionID: string }
-          if (viewing(sessionID)) context.ui.panel.open(PANEL)
+          if (viewing(sessionID)) showPanel()
         }),
         rpc().events.on("sessionChanged", changed),
         rpc().events.on("questionAsked", (event) => {

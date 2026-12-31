@@ -39,6 +39,9 @@ export interface ReviewEntry {
   /** What the learner answered and thought, shortened. Shown with the card in later reviews. */
   answer?: string
   thinking?: string
+  /** A coding exercise: its folder in `exercises/`, and on which try it ended. */
+  exercise?: string
+  attempt?: number
 }
 
 /** A lapse of `cause` moved this foundation's due date forward. Always scheduled. */
@@ -52,11 +55,15 @@ export interface PullEntry {
 
 const TEXT_KEPT = 600
 
-/** The learner's own words for a log entry: the chosen option or free-recall text, and the thinking note. */
-export function learnerWords(record: { chosen?: string; text?: string; thinking?: string }): Pick<ReviewEntry, "answer" | "thinking"> {
+/** The learner's own words for a log entry: the chosen option, free-recall text or code, and the thinking note. */
+export function learnerWords(record: { chosen?: string; text?: string; thinking?: string; exercise?: { id: string; attempt: number } }): Pick<ReviewEntry, "answer" | "thinking" | "exercise" | "attempt"> {
   const answer = clip(record.chosen ?? record.text, TEXT_KEPT)
   const thinking = clip(record.thinking, TEXT_KEPT)
-  return { ...(answer ? { answer } : {}), ...(thinking ? { thinking } : {}) }
+  return {
+    ...(answer ? { answer } : {}),
+    ...(thinking ? { thinking } : {}),
+    ...(record.exercise ? { exercise: record.exercise.id, attempt: record.exercise.attempt } : {}),
+  }
 }
 
 /** One line, at most `max` characters. */

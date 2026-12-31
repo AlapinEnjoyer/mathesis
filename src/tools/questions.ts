@@ -1,12 +1,13 @@
 import { randomUUID } from "node:crypto"
 import type { Phase } from "../phases.ts"
-import type { LearnerAnswer } from "../questions.ts"
-import { CONFIDENCE_LEVELS } from "../questions.ts"
+import type { TestRun } from "../exercises.ts"
+import { CONFIDENCE_LEVELS, exerciseHelp, type LearnerAnswer } from "../questions.ts"
 import { Refusal, sessionKind, topicPlan, type Runtime } from "../runtime.ts"
 import { ANSWERS_KEPT, mutateSession, type AnswerRecord, type OpenQuestion, type SessionState } from "../state.ts"
-import type { QuestionType } from "../store/log.ts"
+import { clip, type QuestionType } from "../store/log.ts"
 import { isSlug, today } from "../store/vault.ts"
 import { oneOf, schema, text, textList, type CallContext, type ToolSpec } from "./define.ts"
+import { fenced, submit, TEST_VERDICT, type Submission } from "./submission.ts"
 import { refuseWhileOpen } from "./topics.ts"
 
 /** Which question types each phase asks. */
@@ -57,7 +58,8 @@ function readOptions(input: Record<string, unknown>, random: () => number): { op
   return { options: shown, correctIndex: shown.findIndex((option) => oneLine(option) === correct) }
 }
 
-async function validateTarget(rt: Runtime, state: SessionState, type: QuestionType, input: Record<string, unknown>) {
+/** Checks that this phase asks this type of question, about a plan node or card that exists. */
+export async function validateTarget(rt: Runtime, state: SessionState, type: QuestionType, input: Record<string, unknown>) {
   const nodeId = text(input, "nodeId", { optional: true })
   const ideaId = text(input, "ideaId", { optional: true })
   if (!PHASE_TYPES[state.phase].includes(type)) {
@@ -86,7 +88,8 @@ async function validateTarget(rt: Runtime, state: SessionState, type: QuestionTy
   return { ...(nodeId ? { nodeId } : {}), ...(ideaId ? { ideaId } : {}) }
 }
 
-async function ask(rt: Runtime, call: CallContext, question: OpenQuestion): Promise<string> {
+/** Commits the question, shows it and waits; returns the text for the agent. */
+export async function ask(rt: Runtime, call: CallContext, question: OpenQuestion): Promise<string> {
   const state = call.state!
   const nodeChanged = state.phase === "teach" && question.nodeId && question.nodeId !== state.currentNode
   // Commit before the learner sees anything. Checked and set in one step, so two parallel calls cannot both ask.
@@ -98,40 +101,58 @@ async function ask(rt: Runtime, call: CallContext, question: OpenQuestion): Prom
       if (open && !open.fallback && rt.broker.isOpen(open.questionID)) {
         throw new Refusal(`a question is still open (${open.questionID}). Wait for the learner's answer first.`)
       }
-      return { openQuestion: question, ...(nodeChanged ? { currentNode: question.nodeId } : {}) }
+      return {
+        openQuestion: question,
+        ...(question.kind === "code" ? { exercise: question } : {}),
+        ...(nodeChanged ? { currentNode: question.nodeId } : {}),
+      }
     },
     rt.now(),
   )
-  if (nodeChanged && state.topic) rt.events.planUpdated({ sessionID: call.sessionID, topic: state.topic })
+  // Not planUpdated: that opens the side panel, which takes the keyboard from the form that is about to appear.
+  if (nodeChanged) rt.events.sessionChanged?.({ sessionID: call.sessionID })
   await call.progress({ status: "waiting for the learner's answer" }).catch(() => {})
 
-  const outcome = await rt.broker.ask(call.sessionID, question, call.signal)
+  const outcome = await rt.broker.ask(call.sessionID, question, call.signal, question.exercise && rt.vault.exercisePath(question.exercise.id))
   if (outcome.kind === "fallback") {
     await call.progress({ status: "the form could not be shown; asking in the chat" }).catch(() => {})
     await mutateSession(rt.store, call.sessionID, (current) => (current.openQuestion?.questionID === question.questionID ? { openQuestion: { ...question, fallback: true } } : {}), rt.now())
-    return fallbackText(question)
+    return fallbackText(rt, question)
   }
   if (outcome.kind === "aborted") {
     await clearOpen(rt, call.sessionID, question.questionID)
+    if (question.kind === "code") {
+      return `${outcome.cause === "unload" ? "The Mathesis plugin reloaded and closed the form; this was not the learner." : "The exercise was interrupted before the learner submitted."} Their files are safe. Open the exercise again with mathesis_exercise_retry.`
+    }
     if (outcome.cause === "unload") {
       return "The Mathesis plugin reloaded and closed the question before the learner answered. This was not the learner, and the form still works: ask the same question again with the same tool."
     }
     return "The question was interrupted before the learner answered."
   }
-  return recordAnswer(rt, call.sessionID, question, outcome.answer, outcome.elapsedMs)
+  if (question.kind === "code" && outcome.answer.status === "answered") await call.progress({ status: "running the tests" }).catch(() => {})
+  return recordAnswer(rt, call.sessionID, question, outcome.answer, outcome.elapsedMs, call.signal)
 }
 
-function fallbackText(question: OpenQuestion): string {
+function fallbackText(rt: Runtime, question: OpenQuestion): string {
+  const choices =
+    question.kind === "quiz"
+      ? `, choices: ${question.options!.map((o, i) => `"${letter(i)}. ${o}"`).join(", ")}, "I don't know"`
+      : question.kind === "code"
+        ? `, choices: "My file is saved: run the tests", "I'm stuck"`
+        : ", free-form answer"
   const lines = [
     "fallback: true",
     `questionID: ${question.questionID}`,
     "The Mathesis form could not be shown: no Mathesis TUI took the question in time. Start with one short sentence telling the learner the question form could not be shown, so you ask here instead. Do not guess a reason. Then ask the same question another way:",
     "",
     "- If the built-in `question` tool is available, ask ONE form with two questions:",
-    `  1. header "Answer", prompt: the question text${question.kind === "quiz" ? `, choices: ${question.options!.map((o, i) => `"${letter(i)}. ${o}"`).join(", ")}, "I don't know"` : ", free-form answer"}`,
+    `  1. header "Answer", prompt: the question text${choices}`,
     `  2. header "Confidence", choices: ${CONFIDENCE_LEVELS.map((c) => `"${c}%"`).join(", ")}`,
     "  The learner can add their thinking in the free-form field.",
     "- Otherwise write the question in the chat (with the options and a request for a confidence in %) and end your turn.",
+    ...(question.kind === "code"
+      ? ["", `Tell the learner where the exercise is:\n${exerciseHelp(question, rt.vault.exercisePath(question.exercise!.id))}`, 'Recording "run the tests" runs them; for "I\'m stuck" set dontKnow.']
+      : []),
     "",
     "Then record the reply with mathesis_answer_record (same questionID). Do not reveal the answer before that.",
   ]
@@ -168,13 +189,23 @@ export async function recordAnswer(
   question: OpenQuestion,
   answer: LearnerAnswer,
   elapsedMs?: number,
+  signal?: AbortSignal,
 ): Promise<string> {
+  let submission: Submission | undefined
+  if (question.kind === "code" && answer.status === "answered") {
+    submission = await submit(rt, question, signal)
+    if (!submission.counted) {
+      await clearOpen(rt, sessionID, question.questionID)
+      return submission.message
+    }
+  }
+  const run = submission?.counted ? submission.run : undefined
   const now = rt.now()
   if (answer.status === "cancelled") {
     await clearOpen(rt, sessionID, question.questionID)
     // The learner saw the wording, so it counts as asked. In review, a dismissed card is skipped for this session.
     if (question.ideaId && (question.type !== "check" && question.type !== "predict")) {
-      await rt.vault.addAskedBefore(question.ideaId, question.prompt).catch(() => {})
+      await rt.vault.addAskedBefore(question.ideaId, stem(question)).catch(() => {})
     }
     const after = await mutateSession(
       rt.store,
@@ -185,6 +216,9 @@ export async function recordAnswer(
           : {},
       now,
     )
+    if (question.kind === "code" && after.phase !== "review") {
+      return "The learner closed the exercise without submitting. Do not grade it. Their files are kept. Ask in one line whether they want a hint, to go on with it (mathesis_exercise_retry), or to leave it."
+    }
     return after.phase === "review"
       ? "The learner dismissed the question. The card is skipped for this session (its schedule is unchanged). Ask in one line whether they want to go on, or call mathesis_review_next."
       : "The learner dismissed the question without answering. Do not grade it. Continue from where the learner is: ask what they want, or come back to it later in a fresh situation."
@@ -193,25 +227,30 @@ export async function recordAnswer(
     questionID: question.questionID,
     kind: question.kind,
     type: question.type,
-    prompt: question.prompt,
+    prompt: stem(question),
     ...(question.nodeId ? { nodeId: question.nodeId } : {}),
     ...(question.ideaId ? { ideaId: question.ideaId } : {}),
     status: answer.status,
-    ...(answer.status === "dont_know" && question.kind === "quiz" ? { correct: false } : {}),
+    ...(answer.status === "dont_know" && question.kind !== "explain" ? { correct: false } : {}),
     ...(answer.status === "answered" && answer.choice !== undefined
       ? { choice: answer.choice, chosen: question.options?.[answer.choice] ?? "", correct: answer.choice === question.correctIndex }
       : {}),
     ...(answer.status === "answered" && answer.text ? { text: answer.text } : {}),
+    ...(submission?.counted ? { text: submission.code.slice(0, CODE_KEPT), correct: run!.status === "passed" } : {}),
+    ...(question.exercise ? { exercise: { id: question.exercise.id, attempt: question.exercise.attempt, ...(run ? { tests: run.status } : {}) } } : {}),
     ...(answer.status === "answered" && answer.confidence !== undefined ? { confidence: answer.confidence } : {}),
     ...(answer.thinking ? { thinking: answer.thinking } : {}),
     answeredAt: now.toISOString(),
     ...(elapsedMs !== undefined ? { elapsedMs } : {}),
     ...(question.fallback ? { fallback: true } : {}),
   }
+  const { fallback: _fallback, learnerReplied: _replied, ...asked } = question
   const state = await mutateSession(
     rt.store,
     sessionID,
     (current) => ({
+      // Solved: nothing left to retry. Otherwise the next try is no longer a first one.
+      ...(question.exercise ? { exercise: record.correct ? undefined : { ...asked, exercise: { ...question.exercise, attempt: question.exercise.attempt + 1 } } } : {}),
       answers: [...(current.answers ?? []), record].slice(-ANSWERS_KEPT),
       ...(current.openQuestion?.questionID === question.questionID ? { openQuestion: undefined } : {}),
     }),
@@ -219,20 +258,77 @@ export async function recordAnswer(
   )
   if (state?.topic) {
     await rt.vault
-      .appendSession({ sessionID, topic: state.topic, kind: sessionKind(state.phase), date: today(now) }, noteBlock(question, record, now))
+      .appendSession({ sessionID, topic: state.topic, kind: sessionKind(state.phase), date: today(now) }, noteBlock(question, record, now, submission?.counted ? submission.code : undefined))
       .catch(() => {})
   }
-  return resultText(question, record, state)
+  return question.kind === "code" ? codeResult(question, record, state, submission?.counted ? submission : undefined) : resultText(question, record, state)
+}
+
+/** How much of a submitted file the session state keeps; the file itself stays in the exercise folder. */
+const CODE_KEPT = 4000
+
+/** A question in one line, for the log and the card's "Asked before". */
+const stem = (question: OpenQuestion) => (question.exercise ? `Coding exercise: ${clip(question.prompt, 400)}` : question.prompt)
+
+function codeResult(question: OpenQuestion, record: AnswerRecord, state: SessionState | undefined, submission: { code: string; run: TestRun } | undefined): string {
+  const { id, attempt, language } = question.exercise!
+  return [
+    `questionID: ${question.questionID}`,
+    `Exercise: \`${id}\`, try ${attempt}`,
+    ...(submission
+      ? [`Tests: ${TEST_VERDICT[submission.run.status]}`, "Learner's code:", fenced(submission.code, language), "Test output:", fenced(submission.run.output || "(none)")]
+      : ['The learner said "I\'m stuck" (a request for help, not a wrong answer). Their file was not run.']),
+    ...(record.confidence !== undefined ? [`Confidence that the tests pass: ${record.confidence}%`] : []),
+    `Thinking: ${record.thinking ?? "(none)"}`,
+    "Your committed solution (do not show it while the learner is still working on the exercise):",
+    fenced(question.correctAnswer ?? "", language),
+    `Your committed explanation: ${question.explanation}`,
+    "",
+    codeNextStep(question, record, state),
+  ].join("\n")
+}
+
+function codeNextStep(question: OpenQuestion, record: AnswerRecord, state: SessionState | undefined): string {
+  const id = question.questionID
+  const phase = state?.phase
+  if (record.correct) {
+    const read = "Next: read the code, not only the verdict. Passing tests are evidence, not proof: does it use the idea, or get around it?"
+    if (phase === "teach") return `${read} Then create the card with mathesis_idea_upsert (questionID ${id}; \`verdict: "partial"\` if it only half shows the idea) and continue.`
+    if (phase === "review") return `${read} Then record it with mathesis_review_grade (questionID ${id}; pass a \`verdict\` only to grade it lower than the tests did).`
+    return `${read} Then record it once with mathesis_practice_record (questionID ${id}, the highest hint rung used).`
+  }
+  const misconception = record.status === "answered" ? " If the failure comes from a wrong model and not from a slip, record it with mathesis_misconception_record." : ""
+  const point =
+    record.status === "answered"
+      ? "find the first break in the code and the output, and decide whether it is a slip (syntax, a typo, an off-by-one) or the idea."
+      : "find where they stopped, from their thinking."
+  if (phase === "teach") return `Next: ${point} Name the failing case and what the code does there, then stop: which change to make is theirs to find. If the idea itself did not land, repair the idea first, still without the fix. Then open the exercise again with mathesis_exercise_retry.${misconception}`
+  if (phase === "review") {
+    return record.status === "answered"
+      ? `Next: ${point} For a slip, name the failing case in one line and open it once more with mathesis_exercise_retry. Otherwise record the outcome with mathesis_review_grade (questionID ${id}).${misconception}`
+      : `Next: the idea did not come. Record it with mathesis_review_grade (questionID ${id}).`
+  }
+  return `Next: ${point} Give the next hint rung only, then open the exercise again with mathesis_exercise_retry. Record it with mathesis_practice_record (the last questionID) when it is solved or the learner gives up.${misconception}`
 }
 
 function choiceText(question: OpenQuestion, index: number | undefined) {
   return index === undefined ? "" : `${letter(index)}. ${question.options?.[index] ?? "?"}`
 }
 
-function noteBlock(question: OpenQuestion, record: AnswerRecord, now: Date) {
+function noteBlock(question: OpenQuestion, record: AnswerRecord, now: Date, code?: string) {
   const target = question.nodeId ? ` · \`${question.nodeId}\`` : question.ideaId ? ` · [${question.ideaId}](../ideas/${question.ideaId}.md)` : ""
-  const lines = [`### ${clock(now)} · ${question.type}${target}`, "", `**Question:** ${inline(question.prompt)}`]
+  const lines = [`### ${clock(now)} · ${question.type}${target}`, "", `**Question:** ${inline(question.exercise && question.exercise.attempt > 1 ? `${question.exercise.title}, again` : question.prompt)}`]
   if (question.options) lines.push("", ...question.options.map((option, i) => `${letter(i)}. ${inline(option)}`))
+  if (question.exercise) {
+    const { id, attempt, language } = question.exercise
+    lines.push("", `Files: [${id}](../exercises/${id}/exercise.md)`, "", `**Try ${attempt}:** ${record.exercise?.tests ? TEST_VERDICT[record.exercise.tests].toLowerCase() : "stuck"}${record.confidence !== undefined ? ` · confidence ${record.confidence}%` : ""}`)
+    if (code) lines.push("", fenced(code, language))
+    if (record.thinking) lines.push("", `**Thinking:** ${inline(record.thinking)}`)
+    // The note is open to the learner while they work, so the solution waits until theirs passes.
+    if (record.correct) lines.push("", "**Committed answer:**", "", fenced(question.correctAnswer ?? "", language), "", inline(question.explanation ?? ""))
+    if (record.fallback) lines.push("", "_Recorded by the agent from the learner's reply (no form)._")
+    return lines.join("\n")
+  }
   const verdict = record.correct === true ? " · correct" : record.correct === false && record.status === "answered" ? " · wrong" : ""
   const given = record.status === "dont_know" ? "I don't know" : question.kind === "quiz" ? choiceText(question, record.choice) : record.text
   lines.push("", `**Answer:** ${inline(given ?? "")}${record.confidence !== undefined ? ` · confidence ${record.confidence}%` : ""}${verdict}`)
@@ -385,13 +481,13 @@ export const questionTools: ToolSpec[] = [
   {
     name: "answer_record",
     description:
-      "Record the learner's reply to a question that fell back (a mathesis_quiz or mathesis_explain result said `fallback: true`) after you asked it with the built-in question tool or in the chat. Only for that open question.",
+      "Record the learner's reply to a question that fell back (a mathesis_quiz, mathesis_explain or mathesis_exercise result said `fallback: true`) after you asked it with the built-in question tool or in the chat. Only for that open question.",
     input: schema.object(
       {
         questionID: schema.str("The questionID from the fallback result."),
         choiceIndex: { type: "integer", minimum: 0, description: "Multiple choice: 0-based index of the option the learner picked." },
         text: schema.str("Free recall: the learner's answer, verbatim."),
-        dontKnow: { type: "boolean", description: "The learner said they don't know." },
+        dontKnow: { type: "boolean", description: "The learner said they don't know, or are stuck. Without it, a coding exercise counts as submitted and its tests run." },
         confidence: { type: "number", minimum: 0, maximum: 100, description: "The learner's confidence in %, if given." },
         thinking: schema.str("The learner's reasoning, verbatim, if given."),
       },
@@ -417,11 +513,13 @@ export const questionTools: ToolSpec[] = [
           throw new Refusal(`choiceIndex must be 0–${question.options!.length - 1} (or set dontKnow).`)
         }
         answer = { status: "answered", choice, ...(Number.isFinite(confidence) ? { confidence } : {}), ...(thinking ? { thinking } : {}) }
+      } else if (question.kind === "code") {
+        answer = { status: "answered", ...(confidence !== undefined ? { confidence } : {}), ...(thinking ? { thinking } : {}) }
       } else {
         const reply = text(input, "text", { max: 8000 })!
         answer = { status: "answered", text: reply, ...(Number.isFinite(confidence) ? { confidence } : {}), ...(thinking ? { thinking } : {}) }
       }
-      return recordAnswer(rt, call.sessionID, question, answer)
+      return recordAnswer(rt, call.sessionID, question, answer, undefined, call.signal)
     },
   },
 ]

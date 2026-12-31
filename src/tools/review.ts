@@ -4,8 +4,8 @@ import { mutateSession } from "../state.ts"
 import { appendLog, learnerWords, readLog } from "../store/log.ts"
 import { today, type Idea } from "../store/vault.ts"
 import { cardDetail, dueText, localDay } from "./cards.ts"
-import { oneOf, schema, text, type ToolSpec } from "./define.ts"
-import { useAnswer } from "./teach.ts"
+import { schema, text, type ToolSpec } from "./define.ts"
+import { outcomeOf, useAnswer } from "./teach.ts"
 import { refuseWhileOpen } from "./topics.ts"
 
 /** A lapse: a card that had been learned (reviewed at least once) is forgotten. */
@@ -88,11 +88,11 @@ export const reviewTools: ToolSpec[] = [
   {
     name: "review_grade",
     description:
-      "Record the outcome of the review question about the served card and reschedule it. Multiple choice is graded by the tool; for free recall pass your strict verdict. A lapse makes the card's foundations due now.",
+      "Record the outcome of the review question about the served card and reschedule it. Multiple choice and coding exercises are graded by the tool (solved after a retry counts as partial); for free recall pass your strict verdict. A lapse makes the card's foundations due now.",
     input: schema.object(
       {
         questionID: schema.str("The review question's questionID."),
-        verdict: schema.enum(["correct", "partial", "wrong"], "Free recall: your strict grading. Ignored for multiple choice."),
+        verdict: schema.enum(["correct", "partial", "wrong"], "Free recall: your strict grading. Coding exercises: only to grade passing code lower than its tests did. Ignored for multiple choice."),
         cleanReasoning: { type: "boolean", description: "false when the answer was right but the thinking showed a confused model (caps the rating at Good)." },
       },
       ["questionID"],
@@ -109,13 +109,8 @@ export const reviewTools: ToolSpec[] = [
           if (record.ideaId !== state.currentNode) {
             throw new Refusal(`that question is about \`${record.ideaId}\`, but the card being reviewed is ${state.currentNode ? `\`${state.currentNode}\`` : "none (call mathesis_review_next)"}.`)
           }
-          if (record.status === "dont_know") correct = false
-          else if (record.kind === "quiz") correct = record.correct === true
-          else {
-            const verdict = oneOf(input, "verdict", ["correct", "partial", "wrong"] as const)
-            correct = verdict === "correct" ? true : verdict === "partial" ? "partial" : false
-            return { correct: verdict === "correct" }
-          }
+          correct = outcomeOf(record, input, { retries: "partial" })
+          return { correct: correct === true }
         },
       )
       const now = rt.now()

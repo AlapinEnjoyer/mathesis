@@ -338,3 +338,36 @@ From the LearnHarness changes up to 2026-12-23 and the first real `/learn` sessi
   now keep the learner's answer and thinking (at most 600 characters each); older lines show without them.
 - **The FSRS rating table is unchanged.** The confidence prompt now says a confident right pick without reasoning is
   weak evidence, but such a check is still rated Easy at 90% unless the agent passes `cleanReasoning: false`.
+
+## Coding exercises (0.9.0)
+
+For programming languages and LeetCode-style practice. LearnHarness has them as a plugin with an editor in its own app.
+
+- **The learner works in their own editor**, on a file in the vault (`exercises/<id>/`). A terminal form is no place to
+  write code, and the editor brings highlighting and rust-analyzer (Rust exercises are Cargo projects for that reason).
+- **`mathesis_exercise` is a third question kind (`code`)**, not a separate flow: same broker, form, answer record, one
+  use per answer. The form's answer is "run the tests" or "I'm stuck". Desktop needed no change.
+- **The agent still has no shell.** It writes a starter, tests and a solution; Mathesis fixes the program and its
+  arguments per language. LearnHarness lets the model choose the program, which is a shell in all but name. The tests
+  are still code the model wrote, so this is a smaller surface, not a safe one.
+- **An exercise is checked before it is posed**: the model's solution must pass and the starter must fail. A refusal goes
+  back to the model; the learner never meets an unsolvable exercise or a test that tests nothing.
+- **Runs are isolated as far as that is cheap**: a fresh temporary folder, the committed tests (edits to the test file
+  in the vault change nothing), a time limit, a short environment, and `sandbox-exec` on macOS (no network, writes only
+  in the folder). `sandbox-exec` is deprecated but works on macOS 27. There is no sandbox on Linux yet.
+- **`RUSTUP_AUTO_INSTALL=0`**, and `cargo --version` is checked first: otherwise rustup downloads a whole toolchain when
+  the default one is missing (it happened while this was built), or its error would look like the learner's failure.
+- **Tests are evidence, the agent reads the code.** A verdict can lower a passing result, never raise a failing one.
+  Solved after a failed try or a hint is `partial` (rated Hard) in teaching and review. Practice keeps its hint rungs.
+- **What is not an attempt**: an unchanged starter (usually an unsaved file), a missing file, tests that cannot run.
+- **`mathesis_exercise_retry` reopens the exercise with the learner's file.** The solution enters the session note only
+  once theirs passes, because the note is open to them while they work.
+- **A step change no longer opens the plan panel, and the panel leaves the keyboard with the chat.** Found in the live
+  test: the host focuses a panel it opens, so the question form that came next got no keys until it was clicked. The
+  panel now opens only when the plan itself changes, then runs the host's `pane.focus.left`.
+- **Python and Rust first.** A language is one entry in `LANGUAGES` (`src/exercises.ts`).
+- **opencode 2.7.0: `opencode_api` is denied next to `shell` and `edit`.** A script in Code Mode can now call the
+  opencode API, and `shell: deny` does not cover it (tested: status 200 with the old rules, "Permission denied" with the
+  new one). A session started that way would not have the Mathesis rules. Sessions get the rule when Mathesis starts
+  them; the agent file gets it from the next `/mathesis-setup`. Older 2.6 releases have no such action to match.
+- **Target opencode 2.7.0** (`mise.toml`, devDependencies). The minimum stays 2.6.6.

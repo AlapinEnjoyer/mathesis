@@ -4,7 +4,7 @@ Mathesis keeps what the learner demonstrates. A card is one idea: one note in th
 
 ## After a check passes: `mathesis_idea_upsert`
 
-When a `check` comes back correct (or partly correct on free recall), call `mathesis_idea_upsert` before the next question, with:
+When a `check` comes back correct (or partly correct on free recall, or with all tests passing in a coding exercise), call `mathesis_idea_upsert` before the next question, with:
 
 - `questionID`: the passed check. Only demonstrated ideas become cards; the tool refuses a question that was not a passed check of this session.
 - `id`: the plan node's id, unless the step taught a finer idea that deserves its own card (then a new slug).
@@ -12,7 +12,7 @@ When a `check` comes back correct (or partly correct on free recall), call `math
 - `why`: the reasoning chain that makes it follow, in a few sentences. This is what makes a later review about understanding, not recall of a sentence.
 - `requires`: the ids of the cards it builds on (foundations the learner holds).
 - `diagram` (optional): when the idea is a structure or a flow, a small mermaid diagram of it (`graph LR`, `graph TD`, `sequenceDiagram`, `stateDiagram-v2`), at most about 12 nodes. It goes into the card's **Picture** section, which Obsidian renders; the learner does not see it in the terminal, so draw the Unicode version in the chat as usual.
-- For free recall, `verdict`: `correct` or `partial`, your strict grading of the answer.
+- For free recall, `verdict`: `correct` or `partial`, your strict grading of the answer. For a coding exercise only `partial`, when the passing code half shows the idea.
 
 The passing check counts as the card's first review: the tool schedules it from the learner's confidence and verdict. Calling it again for a node that already has a card records another review; the card's Claim and Why stay as they are (the learner may have edited them). If the thinking showed a confused model behind a right answer, pass `cleanReasoning: false`.
 

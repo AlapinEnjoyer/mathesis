@@ -10,6 +10,7 @@ This is the highest-leverage step. With the probe assessment (in the topic note;
 - What can the learner reason from? Build from the ground the evidence supports: not below it, not above it. What the probe left untested is neither a gap nor proof of understanding: carry it into the plan as something to check before the first step that builds on it. The plan is the **minimal tree**: nothing they already hold is re-taught, nothing off the path to the goal is taught however interesting.
 - What is the motivated discovery path from those truths to the goal?
 - Socratic or expository for each stretch?
+- If the goal is to write code: which steps will the learner prove by writing some? Plan a coding exercise where ideas come together, not at every node.
 
 ## The plan map: `mathesis_plan_set`
 

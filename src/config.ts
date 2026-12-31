@@ -5,6 +5,8 @@ export interface Config {
   vault: string
   notify: boolean
   reviewCap: number
+  /** Coding exercises run code on the learner's machine; `false` turns them off. */
+  exercises: boolean
 }
 
 export const DEFAULT_VAULT = "~/mathesis"
@@ -32,5 +34,6 @@ export function resolveConfig(options: Readonly<Record<string, unknown>>, base =
     vault,
     notify: options.notify !== false,
     reviewCap: Number.isInteger(cap) && cap > 0 ? cap : DEFAULT_REVIEW_CAP,
+    exercises: options.exercises !== false,
   }
 }

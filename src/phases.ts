@@ -15,6 +15,8 @@ export const TOOL_PHASES: Readonly<Record<string, readonly Phase[] | null>> = {
   phase_set: null,
   quiz: ["probe", "teach", "review", "practice"],
   explain: ["probe", "teach", "review", "practice"],
+  exercise: ["teach", "review", "practice"],
+  exercise_retry: ["teach", "review", "practice"],
   answer_record: ["probe", "teach", "review", "practice"],
   probe_done: ["probe"],
   plan_set: ["teach"],
